@@ -1,7 +1,7 @@
 /* Spell checking and the Office fonts' stand-ins as the GTK programs meet them (components/ossys-lgpl/ports/enchant/test/run.ts):
  * Enchant with its built-in Hunspell provider and the image's dictionaries, the user's own word list, and
  * fontconfig's answer for Office's font names with the image's configuration and cache. Part of OSSys
- * (BSD-3-Clause). Prints "ok ..." lines, "FAIL ..." for anything wrong. */
+ * (LGPL-2.1-or-later). Prints "ok ..." lines, "FAIL ..." for anything wrong. */
 #include <enchant.h>
 #include <fontconfig/fontconfig.h>
 #include <stdio.h>

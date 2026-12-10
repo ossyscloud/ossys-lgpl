@@ -1,6 +1,6 @@
 /* What gspell asked ICU for (gspell/gspell-icu.c, replaced by this file in OSSys's build, components/ossys-lgpl/ports/gspell):
  * the name of a language from its code, "en_GB" as "English (United Kingdom)", for its language menus. Part of
- * OSSys (BSD-3-Clause), written for it; a table of names in English, so gspell needs no ICU and its data (which
+ * OSSys (LGPL-2.1-or-later), written for it; a table of names in English, so gspell needs no ICU and its data (which
  * OSSys's ICU leaves out anyway). A language or region not in the table shows as its code. */
 #include "gspell-icu.h"
 #include <string.h>

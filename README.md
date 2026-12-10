@@ -11,8 +11,7 @@ and GnuTLS. Some of these are under other permissive or weak-copyleft terms
 licence): each program's licence is in the image beside it.
 
 Licence: LGPL-2.1-or-later (each recipe's program's own). NOTICE says which
-files are under which licence; the recipes and tests are OSSys's own,
-BSD-3-Clause.
+files are under which licence; OSSys's own files here (the recipes, the scripts, the applications and the tests) are under LGPL-2.1-or-later, as the component is.
 
 Optional: an image built without it simply has none of its applications. It
 builds on the base.

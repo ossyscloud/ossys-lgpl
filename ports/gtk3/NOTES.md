@@ -11,7 +11,7 @@ Geany with its plugins on it. Each library is a port of its own (`toolchains/por
 | meson (build machine) | 1.12.1 | Apache-2.0 | run from its source tarball, `.cache/meson` |
 | zlib, libffi, PCRE2, GLib (build machine) | 1.4, 3.5.2, 10.47, 2.88.4 | | `gtk3/native.sh` into `.cache/ports/native`: only GLib's tools |
 | PCRE2 | 10.47 | BSD-3-Clause | autotools, no JIT |
-| libffi | OSSys's own (`glib/ffi.c`) | BSD-3-Clause (ours) | see "Calls through libffi" |
+| libffi | OSSys's own (`glib/ffi.c`) | LGPL-2.1-or-later (ours) | see "Calls through libffi" |
 | GLib (glib, gobject, gio, gmodule, gthread) | 2.88.4 | LGPL-2.1-or-later | meson |
 | fribidi | 1.0.16 | LGPL-2.1-or-later | meson |
 | HarfBuzz | 15.2.0 | MIT ("Old MIT") | meson, C++ without exceptions |

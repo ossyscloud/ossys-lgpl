@@ -1,4 +1,4 @@
-/* fork for a program built with -ossys-sjlj that links GLib (OSSys's own; BSD-3-Clause).
+/* fork for a program built with -ossys-sjlj that links GLib (OSSys's own; LGPL-2.1-or-later).
  *
  * Such a program has no Asyncify, so it cannot fork, and ossys-cc refuses the link if the C library's fork
  * is in it. GLib's process spawning (gspawn) and test utilities name fork, and come into the link with

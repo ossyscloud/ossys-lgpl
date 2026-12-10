@@ -123,3 +123,40 @@ test("rootless X: GTK's named cursors reach the page: a hand over a link, an I-b
   await hello.locator(".titlebar .close").click();
   await expect(hello).toHaveCount(0, { timeout: 20_000 });
 });
+
+// On a screen with two pixels to each of the desktop's, the X server works at density 2: an X window's canvas holds twice
+// the pixels of its size on the desktop each way, GTK draws at scale 2 (the server's XSETTINGS), so the places gtkhello
+// gives (GTK's, the desktop's pixels) are where its widgets are on the page, and a click there opens the menu.
+test.describe("on a dense screen", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test("rootless X at density 2: a GTK window's canvas has twice the pixels, and a click lands on its menu", async ({ page }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await boot(page);
+    const term = await openTerminal(page);
+    const termAt = (await term.boundingBox())!;
+    await moveBy(page, term, 650 - termAt.x, 350 - termAt.y);
+    await term.locator(".titlebar .title").click();
+    test.skip(!(await sh(page, term, "test -x /bin/posix/gtkhello && echo yes || echo no")).includes("yes"), "no GTK in the image");
+    await sh(page, term, "GDK_GL=disable GSETTINGS_BACKEND=memory /bin/posix/gtkhello >/tmp/gtk.out 2>/tmp/gtk.err &");
+    const hello = windows(page).filter({ has: page.locator('.title:text-is("GTK hello")') });
+    await expect(hello).toBeVisible({ timeout: 120_000 });
+    await term.locator(".titlebar .title").click();
+    await expect.poll(() => sh(page, term, "grep -c ^ready /tmp/gtk.out"), { timeout: 60_000 }).toBe("1\n");
+    const [w, h, cw, ch] = await hello.locator("canvas").evaluate((c) => [(c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height, c.clientWidth, c.clientHeight]);
+    expect(Math.abs(w! - 2 * cw!)).toBeLessThanOrEqual(2);
+    expect(Math.abs(h! - 2 * ch!)).toBeLessThanOrEqual(2);
+    const [fx, fy, fw, fh] = (await sh(page, term, "sed -n 's/^@ file //p' /tmp/gtk.out")).trim().split(" ").map(Number) as [number, number, number, number];
+    const box = (await hello.locator("canvas").boundingBox())!;
+    await page.mouse.click(box.x + fx + fw / 2, box.y + fy + fh / 2);
+    await expect(page.locator(".window.popup")).toHaveCount(1, { timeout: 30_000 });
+    // (The menu is put below its item: X's root coordinates made the desktop's.)
+    const menu = (await page.locator(".window.popup canvas").boundingBox())!;
+    expect(Math.abs(menu.x - (box.x + fx))).toBeLessThanOrEqual(12);
+    expect(Math.abs(menu.y - (box.y + fy + fh))).toBeLessThanOrEqual(12);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".window.popup")).toHaveCount(0, { timeout: 5_000 });
+    await hello.locator(".titlebar .close").click();
+    await expect(hello).toHaveCount(0, { timeout: 20_000 });
+  });
+});

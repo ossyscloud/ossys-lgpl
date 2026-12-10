@@ -10,7 +10,10 @@
 # window and the ES context and gives the input as for vo=sdl; mpv's `plain-gl`, its GL renderer with no window
 # system of its own); where there is no WebGL 2 /etc/mpv/mpv.conf falls back to the `sdl` output (vo_sdl: SDL's
 # software renderer onto a pixel surface). Both have SDL's raw input, so the mouse drives the on-screen
-# controller. Audio: mpv's `sdl` output, on SDL's dsp driver (/dev/dsp). No Vulkan, and no `gpu-next` (it needs
+# controller. On a dense screen the `gpu` output's window is a high-density one (SDL_WINDOW_ALLOW_HIGHDPI, unless
+# SDL_VIDEO_HIGHDPI_DISABLED=1): it keeps its size on the desktop, and the video, the OSD and subtitles are drawn
+# at the screen's pixels (the pointer made pixels, display-hidpi-scale said); the `sdl` output stays one pixel
+# to each of the desktop's (as dense, it would draw and copy four times the pixels on the processor). Audio: mpv's `sdl` output, on SDL's dsp driver (/dev/dsp). No Vulkan, and no `gpu-next` (it needs
 # libplacebo's OpenGL, which is not built: measured 1 Dec 2026, it cost more than `gpu`). Decoding, demuxing and filters are FFmpeg's
 # (toolchains/ports/ffmpeg: its LGPL build's own codecs, libvorbis), its static libraries installed for
 # this recipe into .cache/ports/mpv-ffmpeg from the FFmpeg recipe's tree (/usr/bin/ffmpeg is not touched).

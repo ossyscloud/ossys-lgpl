@@ -1,0 +1,13 @@
+--- a/modules/printbackends/meson.build	2026-12-01 06:46:16.391385893 +0000
++++ b/modules/printbackends/meson.build	2026-12-01 06:46:16.406995493 +0000
+@@ -92,6 +92,10 @@
+ endforeach
+ 
+ # Building
++# (A print backend is a module GTK loads at run time; a static GTK has none to load, so none is built.)
++if get_option('default_library') == 'static'
++  print_backends = []
++endif
+ 
+ printbackends_args = [
+   '-DGTK_COMPILATION',

@@ -1,0 +1,56 @@
+OSSys: files dropped on the window (SDL_DROPFILE, which SDL's OSSys driver makes of the desktop's
+item-drop, one event a file and then SDL_DROPCOMPLETE) are played, as a drop on mpv's other outputs is:
+they replace the playlist, or are appended to it with Shift held.
+
+--- a/video/out/vo_sdl.c
++++ b/video/out/vo_sdl.c
+@@ -29,6 +29,7 @@
+ 
+ #include <SDL.h>
+ 
++#include "input/event.h"
+ #include "input/input.h"
+ #include "input/keycodes.h"
+ #include "input/input.h"
+@@ -192,6 +193,8 @@
+     double osd_pts;
+     Uint32 wakeup_event;
+     bool screensaver_enabled;
++    char **dropped;     // files dropped so far, until SDL_DROPCOMPLETE
++    int num_dropped;
+     struct m_config_cache *opts_cache;
+ 
+     // options
+@@ -525,6 +528,7 @@
+ 
+ static void wait_events(struct vo *vo, int64_t until_time_ns)
+ {
++    struct priv *vc = vo->priv;
+     int64_t wait_ns = until_time_ns - mp_time_ns();
+     // Round-up to 1ms for short timeouts (100us, 1000us]
+     if (wait_ns > MP_TIME_US_TO_NS(100))
+@@ -559,6 +563,24 @@
+         case SDL_QUIT:
+             mp_input_put_key(vo->input_ctx, MP_KEY_CLOSE_WIN);
+             break;
++        case SDL_DROPFILE:
++            // Files dropped on the window: one event a file, then SDL_DROPCOMPLETE. They replace the
++            // playlist, as a drop does with mpv's other outputs (Shift appends).
++            if (ev.drop.file)
++                MP_TARRAY_APPEND(vc, vc->dropped, vc->num_dropped, talloc_strdup(vc, ev.drop.file));
++            SDL_free(ev.drop.file);
++            break;
++        case SDL_DROPCOMPLETE:
++            if (vc->num_dropped) {
++                bool append = SDL_GetModState() & KMOD_SHIFT;
++                mp_input_drop_files(vo->input_ctx, vc->num_dropped, vc->dropped,
++                                    append ? DND_APPEND : DND_REPLACE);
++                for (int i = 0; i < vc->num_dropped; i++)
++                    talloc_free(vc->dropped[i]);
++                TA_FREEP(&vc->dropped);
++                vc->num_dropped = 0;
++            }
++            break;
+         case SDL_TEXTINPUT: {
+             int sdl_mod = SDL_GetModState();
+             int mpv_mod = 0;

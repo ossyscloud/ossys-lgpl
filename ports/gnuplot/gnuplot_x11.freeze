@@ -1,0 +1,28 @@
+# The wait-path list of gnuplot_x11: the functions on its stack at its waits, recorded by
+# node packages/cli/src/freeze-list.ts .cache/ports/gnuplot-6.0.6/src/gnuplot_x11 --from 6 --seconds 16 --list components/ossys-lgpl/ports/gnuplot/gnuplot_x11.freeze --as /tmp/bin/gnuplot_x11 -- /usr/bin/xstart /bin/bash -c 'GNUPLOT_DRIVER_DIR=/tmp/bin exec /usr/bin/gnuplot -e "plot sin(x); pause 60"'. Only these are instrumented with Asyncify.
+XFlush
+XPending
+_XEventsQueued
+_XFlush
+_XSend
+__libc_start_main
+__main_void
+__ossys_signalled
+__syscall_cp
+_start
+_xcb_conn_wait
+_xcb_in_read
+libc_start_main_stage2
+main
+poll
+poll_for_event
+poll_for_next_event
+poll_for_response
+process_event
+recvmsg
+sccp
+select
+start_main
+writev
+xcb_poll_for_event
+xcb_writev

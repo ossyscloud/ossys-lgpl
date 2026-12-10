@@ -1,0 +1,72 @@
+OSSys: mpv starts subprocesses by posix_spawnp, as a program here built without Asyncify has no fork
+(the child put its descriptors in place, reset its signals and exec'd: posix_spawnp's file actions
+and attributes do the same). meson then looks for posix_spawnp rather than fork.
+
+--- a/meson.build
++++ b/meson.build
+@@ -443,7 +443,7 @@
+ endif
+ 
+ if posix
+-    if not get_option('fuzzers') and cc.has_function('fork', prefix : '#include <unistd.h>')
++    if not get_option('fuzzers') and cc.has_function('posix_spawnp', prefix : '#include <spawn.h>')
+         sources += files('osdep/subprocess-posix.c')
+     else
+         sources += files('osdep/subprocess-dummy.c')
+--- a/osdep/subprocess-posix.c
++++ b/osdep/subprocess-posix.c
+@@ -44,6 +44,45 @@
+ 
+ #define SAFE_CLOSE(fd) do { if ((fd) >= 0) close((fd)); (fd) = -1; } while (0)
+ 
++#if defined(__wasm__)
++// OSSys: a program has no fork or clone here (it is built without Asyncify), so the child is started
++// by posix_spawnp, which the kernel does: the descriptors put in place, every signal's action back to
++// its default and the mask emptied, as the child below would have done before its exec. A detached
++// child is started the same way (not in a session of its own, and left for nobody to wait for).
++#include <spawn.h>
++
++// Returns 0 on any error, valid PID on success.
++static pid_t spawn_process(const char *path, struct mp_subprocess_opts *opts,
++                           int src_fds[])
++{
++    (void)path; // (posix_spawnp searches mpv's own PATH, as the child would have)
++    posix_spawn_file_actions_t fa;
++    posix_spawnattr_t attr;
++    sigset_t sigs;
++    pid_t pid = 0;
++    if (posix_spawn_file_actions_init(&fa))
++        return 0;
++    if (posix_spawnattr_init(&attr)) {
++        posix_spawn_file_actions_destroy(&fa);
++        return 0;
++    }
++    sigfillset(&sigs);
++    sigdelset(&sigs, SIGKILL);
++    sigdelset(&sigs, SIGSTOP);
++    bool ok = !posix_spawnattr_setsigdefault(&attr, &sigs);
++    sigemptyset(&sigs);
++    ok = ok && !posix_spawnattr_setsigmask(&attr, &sigs);
++    ok = ok && !posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
++    for (int n = 0; ok && n < opts->num_fds; n++)
++        ok = !posix_spawn_file_actions_adddup2(&fa, src_fds[n], opts->fds[n].fd);
++    if (!ok || posix_spawnp(&pid, opts->exe, &fa, &attr, opts->args,
++                            opts->env ? opts->env : environ))
++        pid = 0;
++    posix_spawnattr_destroy(&attr);
++    posix_spawn_file_actions_destroy(&fa);
++    return pid;
++}
++#else
+ // Async-signal-safe execvpe(). POSIX does not list it as async-signal-safe
+ // (POSIX is such a joke), so do it manually. While in theory the searching is
+ // apparently implementation dependent and not exposed (because POSIX is a
+@@ -261,6 +300,8 @@
+     return fres;
+ }
+ 
++#endif
++
+ void mp_subprocess2(struct mp_subprocess_opts *opts,
+                     struct mp_subprocess_result *res)
+ {

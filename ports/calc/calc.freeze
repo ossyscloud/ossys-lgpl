@@ -1,0 +1,16 @@
+# The wait-path list of calc: the functions on its stack at its waits, recorded by
+# node packages/cli/src/freeze-list.ts .cache/ports/v2.17.0.2/calc-static --seconds 6 --type 'x = 41|x+1|print x*2' --list components/ossys-lgpl/ports/calc/calc.freeze --as /tmp/bin/calc -- /bin/env TERM=xterm /bin/python -c 'import pty; pty.spawn(["/tmp/bin/calc"])'. Only these are instrumented with Asyncify.
+__libc_start_main
+__main_void
+__ossys_signalled
+__stdio_read
+__uflow
+_start
+fgetc
+getcommands
+gettoken
+hist_getline
+libc_start_main_stage2
+main
+nextchar
+start_main

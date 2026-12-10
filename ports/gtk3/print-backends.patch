@@ -1,0 +1,243 @@
+--- a/gtk/gtkprintbackend.c
++++ b/gtk/gtkprintbackend.c
+@@ -112,11 +112,54 @@
+ 
+ static GSList *loaded_backends;
+ 
++#ifdef GTK_STATIC_PRINT_BACKENDS
++/* The backends compiled into a static GTK (gtkprintbackendstatic*.c), by name. */
++void _gtk_print_backend_static_file_init (GTypeModule *module);
++void _gtk_print_backend_static_file_exit (void);
++GtkPrintBackend *_gtk_print_backend_static_file_create (void);
++void _gtk_print_backend_static_lpr_init (GTypeModule *module);
++void _gtk_print_backend_static_lpr_exit (void);
++GtkPrintBackend *_gtk_print_backend_static_lpr_create (void);
++static const struct {
++  const char *name;
++  void (*init) (GTypeModule *module);
++  void (*exit) (void);
++  GtkPrintBackend *(*create) (void);
++} static_backends[] = {
++  { "file", _gtk_print_backend_static_file_init, _gtk_print_backend_static_file_exit, _gtk_print_backend_static_file_create },
++  { "lpr", _gtk_print_backend_static_lpr_init, _gtk_print_backend_static_lpr_exit, _gtk_print_backend_static_lpr_create },
++};
++
++static int
++static_backend (const char *name)
++{
++  guint i;
++  for (i = 0; i < G_N_ELEMENTS (static_backends); i++)
++    if (strcmp (static_backends[i].name, name) == 0)
++      return i;
++  return -1;
++}
++#endif
++
+ static gboolean
+ gtk_print_backend_module_load (GTypeModule *module)
+ {
+   GtkPrintBackendModule *pb_module = GTK_PRINT_BACKEND_MODULE (module); 
+   gpointer initp, exitp, createp;
++
++#ifdef GTK_STATIC_PRINT_BACKENDS
++  if (pb_module->path == NULL)
++    {
++      int i = static_backend (module->name);
++      if (i < 0)
++        return FALSE;
++      pb_module->init = static_backends[i].init;
++      pb_module->exit = static_backends[i].exit;
++      pb_module->create = static_backends[i].create;
++      pb_module->init (module);
++      return TRUE;
++    }
++#endif
+  
+   pb_module->library = g_module_open (pb_module->path, G_MODULE_BIND_LAZY | G_MODULE_BIND_LOCAL);
+   if (!pb_module->library)
+@@ -157,7 +200,8 @@
+   
+   pb_module->exit();
+ 
+-  g_module_close (pb_module->library);
++  if (pb_module->library)
++    g_module_close (pb_module->library);
+   pb_module->library = NULL;
+ 
+   pb_module->init = NULL;
+@@ -267,6 +311,18 @@
+     }
+ 
+   pb = NULL;
++#ifdef GTK_STATIC_PRINT_BACKENDS
++  if (static_backend (backend_name) >= 0)
++    {
++      pb_module = g_object_new (GTK_TYPE_PRINT_BACKEND_MODULE, NULL);
++      g_type_module_set_name (G_TYPE_MODULE (pb_module), backend_name);
++      pb_module->path = NULL;
++      loaded_backends = g_slist_prepend (loaded_backends, pb_module);
++      pb = _gtk_print_backend_module_create (pb_module);
++      g_type_module_use (G_TYPE_MODULE (pb_module));
++      return pb;
++    }
++#endif
+   if (g_module_supported ())
+     {
+       full_name = g_strconcat ("printbackend-", backend_name, NULL);
+--- /dev/null
++++ b/gtk/gtkprintbackendstaticfile.c
+@@ -0,0 +1,7 @@
++/* The file print backend, compiled into a static GTK (OSSys): its module entry points renamed, for
++ * gtkprintbackend.c to find by name where a shared GTK would load the module. */
++#define GTK_PRINT_BACKEND_ENABLE_UNSUPPORTED
++#define pb_module_init _gtk_print_backend_static_file_init
++#define pb_module_exit _gtk_print_backend_static_file_exit
++#define pb_module_create _gtk_print_backend_static_file_create
++#include "../modules/printbackends/file/gtkprintbackendfile.c"
+--- /dev/null
++++ b/gtk/gtkprintbackendstaticlpr.c
+@@ -0,0 +1,7 @@
++/* The lpr print backend, compiled into a static GTK (OSSys): its module entry points renamed, for
++ * gtkprintbackend.c to find by name where a shared GTK would load the module. */
++#define GTK_PRINT_BACKEND_ENABLE_UNSUPPORTED
++#define pb_module_init _gtk_print_backend_static_lpr_init
++#define pb_module_exit _gtk_print_backend_static_lpr_exit
++#define pb_module_create _gtk_print_backend_static_lpr_create
++#include "../modules/printbackends/lpr/gtkprintbackendlpr.c"
+--- a/gtk/meson.build
++++ b/gtk/meson.build
+@@ -663,6 +663,13 @@
+   gtk_unix_sources += 'filetransferportal.c'
+ endif
+ 
++# (A static GTK has no print backend modules to load: the file and lpr backends are compiled into it, and
++# gtkprintbackend.c finds them by name.)
++if os_unix and get_option('default_library') == 'static'
++  gtk_cargs += '-DGTK_STATIC_PRINT_BACKENDS'
++  gtk_unix_sources += files('gtkprintbackendstaticfile.c', 'gtkprintbackendstaticlpr.c')
++endif
++
+ if os_unix
+   gtk_sources += gtk_unix_sources
+ endif
+--- a/modules/printbackends/lpr/gtkprintbackendlpr.c
++++ b/modules/printbackends/lpr/gtkprintbackendlpr.c
+@@ -27,7 +27,7 @@
+ 
+ #include <errno.h>
+ #include <cairo.h>
+-#include <cairo-ps.h>
++#include <cairo-pdf.h>
+ 
+ #include <glib/gi18n-lib.h>
+ 
+@@ -207,7 +207,7 @@
+ {
+   cairo_surface_t *surface;
+   
+-  surface = cairo_ps_surface_create_for_stream (_cairo_write, cache_io, width, height);
++  surface = cairo_pdf_surface_create_for_stream (_cairo_write, cache_io, width, height);
+ 
+   cairo_surface_set_fallback_resolution (surface,
+                                          2.0 * gtk_print_settings_get_printer_lpi (settings),
+@@ -310,6 +310,12 @@
+ #define LPR_COMMAND "lpr"
+ 
+ static void
++lpr_reaped (GPid pid, gint status, gpointer data)
++{
++  g_spawn_close_pid (pid);
++}
++
++static void
+ gtk_print_backend_lpr_print_stream (GtkPrintBackend        *print_backend,
+ 				    GtkPrintJob            *job,
+ 				    GIOChannel             *data_io,
+@@ -323,6 +329,7 @@
+   gint argc;
+   gint in_fd;
+   gchar **argv = NULL;
++  GPid lpr_pid;
+   const char *cmd_line;
+ 
+   settings = gtk_print_job_get_settings (job);
+@@ -338,22 +345,31 @@
+   ps->job = g_object_ref (job);
+   ps->in = NULL;
+ 
+- /* spawn lpr with pipes and pipe ps file to lpr */
+-  if (!g_shell_parse_argv (cmd_line, &argc, &argv, &print_error))
++  /* spawn lpr with pipes and pipe ps file to lpr */
++  if (strcmp (cmd_line, LPR_COMMAND) == 0 && gtk_print_job_get_title (job) != NULL)
++    {
++      /* (OSSys: plain lpr is given the job's title, which the page shows when it asks to print.) */
++      argv = g_new0 (gchar *, 4);
++      argv[0] = g_strdup (LPR_COMMAND);
++      argv[1] = g_strdup ("-J");
++      argv[2] = g_strdup (gtk_print_job_get_title (job));
++    }
++  else if (!g_shell_parse_argv (cmd_line, &argc, &argv, &print_error))
+     goto out;
+ 
+   if (!g_spawn_async_with_pipes (NULL,
+                                  argv,
+                                  NULL,
+-                                 G_SPAWN_SEARCH_PATH,
+-                                 NULL,
++                                 G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
+                                  NULL,
+                                  NULL,
++                                 &lpr_pid,
+                                  &in_fd,
+                                  NULL,
+                                  NULL,
+                                  &print_error))
+       goto out;
++  g_child_watch_add (lpr_pid, lpr_reaped, NULL);
+ 
+   ps->in = g_io_channel_unix_new (in_fd);
+ 
+@@ -385,13 +401,34 @@
+     }
+ }
+ 
++/* (OSSys) The printer is the browser OSSys runs in, as lpstat names it; "Print to LPR" if it cannot. */
++static gchar *
++lpr_printer_name (void)
++{
++  gchar *out = NULL, *name = NULL;
++  gint status = 0;
++  const char *prefix = "system default destination: ";
++
++  if (g_spawn_command_line_sync ("lpstat -d", &out, NULL, &status, NULL) && status == 0 && out != NULL
++      && g_str_has_prefix (out, prefix))
++    name = g_strstrip (g_strdup (out + strlen (prefix)));
++  g_free (out);
++  if (name == NULL || *name == '\0')
++    {
++      g_free (name);
++      name = g_strdup (_("Print to LPR"));
++    }
++  return name;
++}
++
+ static void
+ gtk_print_backend_lpr_init (GtkPrintBackendLpr *backend)
+ {
+   GtkPrinter *printer;
++  gchar *name = lpr_printer_name ();
+ 
+   printer = g_object_new (GTK_TYPE_PRINTER,
+-			  "name", _("Print to LPR"),
++			  "name", name,
+ 			  "backend", backend,
+ 			  "is-virtual", FALSE,
+ 			  "accepts-pdf", TRUE,
+@@ -404,6 +441,7 @@
+ 
+   gtk_print_backend_add_printer (GTK_PRINT_BACKEND (backend), printer);
+   g_object_unref (printer);
++  g_free (name);
+   gtk_print_backend_set_list_done (GTK_PRINT_BACKEND (backend));
+ }
+ 

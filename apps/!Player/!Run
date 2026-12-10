@@ -1,0 +1,6 @@
+#!/bin/sh
+# !Run for Player: mpv (components/ossys-lgpl/ports/mpv; LGPL-2.1-or-later, its licences and where its source is in
+# /usr/share/doc/mpv), in a window of its own with its on-screen controller, with mpv.conf beside this
+# file over /etc/mpv/mpv.conf and the user's ~/.config/mpv/mpv.conf. With no file it opens an empty
+# window. Of the plain form: whoever runs it starts the program itself.
+exec /usr/bin/mpv --player-operation-mode=pseudo-gui "--include=$APP/mpv.conf" "$@"

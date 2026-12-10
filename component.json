@@ -1,0 +1,38 @@
+{
+  "name": "ossys-lgpl",
+  "licence": "LGPL-2.1-or-later",
+  "required": false,
+  "needs": [
+    "ossys"
+  ],
+  "ports": [
+    "fluidsynth",
+    "gtk3/build-all.sh",
+    "dictionaries",
+    "libgsf",
+    "gtksourceview",
+    "gnuplot",
+    "graphviz",
+    "calc",
+    "mpv"
+  ],
+  "apps": [
+    "!Player"
+  ],
+  "bundles": [
+    "usr/share/gtksourceview-4"
+  ],
+  "iconsets": [],
+  "tests": [
+    "ports/glib/test/run.ts",
+    "ports/gtk3/test/run.ts",
+    "ports/enchant/test/run.ts",
+    "tests/checkpoint.test.ts",
+    "tests/gtk.spec.ts",
+    "tests/media.test.ts",
+    "tests/mpv.test.ts",
+    "tests/player.spec.ts",
+    "tests/tools.test.ts",
+    "tests/x.spec.ts"
+  ]
+}

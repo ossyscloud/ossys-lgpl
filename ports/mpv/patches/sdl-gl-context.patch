@@ -1,0 +1,384 @@
+diff --git a/meson.build b/meson.build
+index b15f310..a5b4161 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1339,6 +1339,12 @@ elif not features['gl'] and get_option('gl').enabled()
+     error('gl enabled but no OpenGL video output could be found!')
+ endif
+ 
++# An OpenGL ES context made by SDL 2 (for OSSys, where SDL is the window system).
++features += {'gl-sdl': features['gl'] and features['sdl2-video']}
++if features['gl-sdl']
++    sources += files('video/out/opengl/context_sdl.c')
++endif
++
+ 
+ # vulkan
+ vulkan_opt = get_option('vulkan').require(
+diff --git a/video/out/gpu/context.c b/video/out/gpu/context.c
+index 60c0641..386885b 100644
+--- a/video/out/gpu/context.c
++++ b/video/out/gpu/context.c
+@@ -42,6 +42,7 @@ extern const struct ra_ctx_fns ra_ctx_wgl;
+ extern const struct ra_ctx_fns ra_ctx_angle;
+ extern const struct ra_ctx_fns ra_ctx_dxgl;
+ extern const struct ra_ctx_fns ra_ctx_android;
++extern const struct ra_ctx_fns ra_ctx_sdl;
+ 
+ /* Vulkan */
+ extern const struct ra_ctx_fns ra_ctx_vulkan_wayland;
+@@ -123,6 +124,9 @@ static const struct ra_ctx_fns *const contexts[] = {
+ #if HAVE_EGL_DRM
+     &ra_ctx_drm_egl,
+ #endif
++#if HAVE_GL_SDL
++    &ra_ctx_sdl,
++#endif
+ 
+ // Vulkan contexts (fallbacks):
+ #if HAVE_VULKAN
+diff --git a/video/out/opengl/context_sdl.c b/video/out/opengl/context_sdl.c
+new file mode 100644
+index 0000000..e874aff
+--- /dev/null
++++ b/video/out/opengl/context_sdl.c
+@@ -0,0 +1,339 @@
++/*
++ * This file is part of mpv.
++ *
++ * mpv is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * mpv is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++// An OpenGL ES context from SDL 2 (--gpu-context=sdl), for vo_gpu and vo_gpu_next: SDL makes the window
++// and the context (SDL_GL_*) and gives the input, which is handled as vo_sdl handles it. Written for
++// systems where SDL is the window system and OpenGL ES the only GL (OSSys: ES 3.0 on WebGL 2).
++
++#include <SDL.h>
++
++#include "input/input.h"
++#include "input/keycodes.h"
++#include "options/m_config.h"
++#include "options/options.h"
++#include "osdep/timer.h"
++#include "video/out/win_state.h"
++#include "common/common.h"
++#include "context.h"
++
++static const struct { SDL_Keycode sdl; int mpv; } keys[] = {
++    {SDLK_RETURN, MP_KEY_ENTER}, {SDLK_ESCAPE, MP_KEY_ESC}, {SDLK_BACKSPACE, MP_KEY_BACKSPACE},
++    {SDLK_TAB, MP_KEY_TAB}, {SDLK_PRINTSCREEN, MP_KEY_PRINT}, {SDLK_PAUSE, MP_KEY_PAUSE},
++    {SDLK_INSERT, MP_KEY_INSERT}, {SDLK_HOME, MP_KEY_HOME}, {SDLK_PAGEUP, MP_KEY_PAGE_UP},
++    {SDLK_DELETE, MP_KEY_DELETE}, {SDLK_END, MP_KEY_END}, {SDLK_PAGEDOWN, MP_KEY_PAGE_DOWN},
++    {SDLK_RIGHT, MP_KEY_RIGHT}, {SDLK_LEFT, MP_KEY_LEFT}, {SDLK_DOWN, MP_KEY_DOWN}, {SDLK_UP, MP_KEY_UP},
++    {SDLK_KP_PLUS, MP_KEY_KPADD}, {SDLK_KP_MINUS, MP_KEY_KPSUBTRACT}, {SDLK_KP_MULTIPLY, MP_KEY_KPMULTIPLY},
++    {SDLK_KP_DIVIDE, MP_KEY_KPDIVIDE}, {SDLK_KP_ENTER, MP_KEY_KPENTER},
++    {SDLK_KP_1, MP_KEY_KP1}, {SDLK_KP_2, MP_KEY_KP2}, {SDLK_KP_3, MP_KEY_KP3}, {SDLK_KP_4, MP_KEY_KP4},
++    {SDLK_KP_5, MP_KEY_KP5}, {SDLK_KP_6, MP_KEY_KP6}, {SDLK_KP_7, MP_KEY_KP7}, {SDLK_KP_8, MP_KEY_KP8},
++    {SDLK_KP_9, MP_KEY_KP9}, {SDLK_KP_0, MP_KEY_KP0}, {SDLK_KP_PERIOD, MP_KEY_KPDEC}, {SDLK_KP_COMMA, MP_KEY_KPDEC},
++    {SDLK_POWER, MP_KEY_POWER}, {SDLK_MENU, MP_KEY_MENU}, {SDLK_STOP, MP_KEY_STOP}, {SDLK_MUTE, MP_KEY_MUTE},
++    {SDLK_VOLUMEUP, MP_KEY_VOLUME_UP}, {SDLK_VOLUMEDOWN, MP_KEY_VOLUME_DOWN},
++    {SDLK_AUDIONEXT, MP_KEY_NEXT}, {SDLK_AUDIOPREV, MP_KEY_PREV}, {SDLK_AUDIOSTOP, MP_KEY_STOP},
++    {SDLK_AUDIOPLAY, MP_KEY_PLAY}, {SDLK_AUDIOMUTE, MP_KEY_MUTE},
++    {SDLK_F1, MP_KEY_F + 1}, {SDLK_F2, MP_KEY_F + 2}, {SDLK_F3, MP_KEY_F + 3}, {SDLK_F4, MP_KEY_F + 4},
++    {SDLK_F5, MP_KEY_F + 5}, {SDLK_F6, MP_KEY_F + 6}, {SDLK_F7, MP_KEY_F + 7}, {SDLK_F8, MP_KEY_F + 8},
++    {SDLK_F9, MP_KEY_F + 9}, {SDLK_F10, MP_KEY_F + 10}, {SDLK_F11, MP_KEY_F + 11}, {SDLK_F12, MP_KEY_F + 12},
++};
++
++static const struct { Uint8 sdl; int mpv; } mousebtns[] = {
++    {SDL_BUTTON_LEFT, MP_MBTN_LEFT}, {SDL_BUTTON_MIDDLE, MP_MBTN_MID}, {SDL_BUTTON_RIGHT, MP_MBTN_RIGHT},
++    {SDL_BUTTON_X1, MP_MBTN_BACK}, {SDL_BUTTON_X2, MP_MBTN_FORWARD},
++};
++
++struct priv {
++    GL gl;
++    SDL_Window *window;
++    SDL_GLContext context;
++    Uint32 wakeup_event;
++    char **dropped;     // files dropped so far, until SDL_DROPCOMPLETE
++    int num_dropped;
++    struct m_config_cache *opts_cache;
++};
++
++static void *get_proc_address(void *ctx, const char *name)
++{
++    return SDL_GL_GetProcAddress(name);
++}
++
++static void sdl_swap_buffers(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    SDL_GL_SwapWindow(p->window);
++}
++
++static void sdl_uninit(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    ra_gl_ctx_uninit(ctx);
++    if (p->context)
++        SDL_GL_DeleteContext(p->context);
++    if (p->window)
++        SDL_DestroyWindow(p->window);
++    p->context = NULL;
++    p->window = NULL;
++    SDL_QuitSubSystem(SDL_INIT_VIDEO);
++}
++
++static bool sdl_init(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv = talloc_zero(ctx, struct priv);
++    p->opts_cache = m_config_cache_alloc(p, ctx->global, &vo_sub_opts);
++
++    SDL_SetHintWithPriority(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0", SDL_HINT_DEFAULT);
++    if (SDL_InitSubSystem(SDL_INIT_VIDEO)) {
++        MP_ERR(ctx, "SDL_Init failed: %s\n", SDL_GetError());
++        return false;
++    }
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
++    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
++    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
++    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
++    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, ctx->opts.want_alpha ? 8 : 0);
++
++    p->window = SDL_CreateWindow("mpv", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, 640, 480,
++                                 SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
++    if (!p->window) {
++        MP_MSG(ctx, ctx->opts.probing ? MSGL_V : MSGL_ERR, "SDL_CreateWindow failed: %s\n", SDL_GetError());
++        goto fail;
++    }
++    p->context = SDL_GL_CreateContext(p->window);
++    if (!p->context) {
++        MP_MSG(ctx, ctx->opts.probing ? MSGL_V : MSGL_ERR, "No OpenGL ES 3.0 context: %s\n", SDL_GetError());
++        goto fail;
++    }
++    mpgl_load_functions2(&p->gl, get_proc_address, NULL, NULL, ctx->log);
++    if (!p->gl.version && !p->gl.es)
++        goto fail;
++
++    struct ra_ctx_params params = {
++        .swap_buffers = sdl_swap_buffers,
++    };
++    if (!ra_gl_ctx_init(ctx, &p->gl, params))
++        goto fail;
++
++    p->wakeup_event = SDL_RegisterEvents(1);
++    return true;
++fail:
++    sdl_uninit(ctx);
++    return false;
++}
++
++static void resize(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    int w, h;
++    SDL_GL_GetDrawableSize(p->window, &w, &h);
++    ctx->vo->dwidth = w;
++    ctx->vo->dheight = h;
++    ra_gl_ctx_resize(ctx->swapchain, w, h, 0);
++}
++
++static void set_fullscreen(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    struct mp_vo_opts *opts = p->opts_cache->opts;
++    bool fs = opts->fullscreen;
++    if (fs == !!(SDL_GetWindowFlags(p->window) & SDL_WINDOW_FULLSCREEN_DESKTOP))
++        return;
++    if (SDL_SetWindowFullscreen(p->window, fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0))
++        MP_ERR(ctx, "SDL_SetWindowFullscreen failed\n");
++    resize(ctx);
++}
++
++static bool sdl_reconfig(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    struct vo *vo = ctx->vo;
++    struct mp_rect screenrc = {0, 0, 1920, 1080};
++    SDL_DisplayMode mode;
++    if (!SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(p->window), &mode))
++        screenrc = (struct mp_rect){0, 0, mode.w, mode.h};
++    struct vo_win_geometry geo;
++    vo_calc_window_geometry(vo, p->opts_cache->opts, &screenrc, &screenrc, 1.0, false, &geo, NULL);
++    vo_apply_window_geometry(vo, &geo);
++    SDL_SetWindowSize(p->window, vo->dwidth, vo->dheight);
++    if (geo.flags & VO_WIN_FORCE_POS)
++        SDL_SetWindowPosition(p->window, geo.win.x0, geo.win.y0);
++    set_fullscreen(ctx);
++    SDL_ShowWindow(p->window);
++    resize(ctx);
++    return true;
++}
++
++static int sdl_control(struct ra_ctx *ctx, int *events, int request, void *arg)
++{
++    struct priv *p = ctx->priv;
++    switch (request) {
++    case VOCTRL_VO_OPTS_CHANGED: {
++        void *opt;
++        while (m_config_cache_get_next_changed(p->opts_cache, &opt)) {
++            if (opt == &((struct mp_vo_opts *)p->opts_cache->opts)->fullscreen)
++                set_fullscreen(ctx);
++        }
++        return VO_TRUE;
++    }
++    case VOCTRL_SET_CURSOR_VISIBILITY:
++        SDL_ShowCursor(*(bool *)arg);
++        return VO_TRUE;
++    case VOCTRL_KILL_SCREENSAVER:
++        SDL_DisableScreenSaver();
++        return VO_TRUE;
++    case VOCTRL_RESTORE_SCREENSAVER:
++        SDL_EnableScreenSaver();
++        return VO_TRUE;
++    case VOCTRL_UPDATE_WINDOW_TITLE:
++        SDL_SetWindowTitle(p->window, (char *)arg);
++        return VO_TRUE;
++    case VOCTRL_GET_FOCUSED:
++        *(bool *)arg = SDL_GetWindowFlags(p->window) & SDL_WINDOW_INPUT_FOCUS;
++        return VO_TRUE;
++    }
++    return VO_NOTIMPL;
++}
++
++static void sdl_wakeup(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    SDL_Event event = {.type = p->wakeup_event};
++    SDL_PushEvent(&event);
++}
++
++static int modifiers(int sdl_mod)
++{
++    int m = 0;
++    if (sdl_mod & (KMOD_LSHIFT | KMOD_RSHIFT))
++        m |= MP_KEY_MODIFIER_SHIFT;
++    if (sdl_mod & (KMOD_LCTRL | KMOD_RCTRL))
++        m |= MP_KEY_MODIFIER_CTRL;
++    if (sdl_mod & (KMOD_LALT | KMOD_RALT))
++        m |= MP_KEY_MODIFIER_ALT;
++    if (sdl_mod & (KMOD_LGUI | KMOD_RGUI))
++        m |= MP_KEY_MODIFIER_META;
++    return m;
++}
++
++static void sdl_wait_events(struct ra_ctx *ctx, int64_t until_time_ns)
++{
++    struct priv *p = ctx->priv;
++    struct vo *vo = ctx->vo;
++    int64_t wait_ns = until_time_ns - mp_time_ns();
++    if (wait_ns > MP_TIME_US_TO_NS(100))
++        wait_ns = MPMAX(wait_ns, MP_TIME_MS_TO_NS(1));
++    int timeout_ms = MPCLAMP(wait_ns / MP_TIME_MS_TO_NS(1), 0, 10000);
++    SDL_Event ev;
++    while (SDL_WaitEventTimeout(&ev, timeout_ms)) {
++        timeout_ms = 0;
++        switch (ev.type) {
++        case SDL_WINDOWEVENT:
++            switch (ev.window.event) {
++            case SDL_WINDOWEVENT_EXPOSED:
++                vo->want_redraw = true;
++                break;
++            case SDL_WINDOWEVENT_SIZE_CHANGED:
++                resize(ctx);
++                vo_event(vo, VO_EVENT_RESIZE);
++                break;
++            case SDL_WINDOWEVENT_ENTER:
++                mp_input_put_key(vo->input_ctx, MP_KEY_MOUSE_ENTER);
++                break;
++            case SDL_WINDOWEVENT_LEAVE:
++                mp_input_put_key(vo->input_ctx, MP_KEY_MOUSE_LEAVE);
++                break;
++            case SDL_WINDOWEVENT_FOCUS_LOST:
++            case SDL_WINDOWEVENT_FOCUS_GAINED:
++                vo_event(vo, VO_EVENT_FOCUS);
++                break;
++            }
++            break;
++        case SDL_QUIT:
++            mp_input_put_key(vo->input_ctx, MP_KEY_CLOSE_WIN);
++            break;
++        case SDL_DROPFILE:
++            if (ev.drop.file)
++                MP_TARRAY_APPEND(p, p->dropped, p->num_dropped, talloc_strdup(p, ev.drop.file));
++            SDL_free(ev.drop.file);
++            break;
++        case SDL_DROPCOMPLETE:
++            if (p->num_dropped) {
++                bool append = SDL_GetModState() & KMOD_SHIFT;
++                mp_input_drop_files(vo->input_ctx, p->num_dropped, p->dropped, append ? DND_APPEND : DND_REPLACE);
++                for (int i = 0; i < p->num_dropped; i++)
++                    talloc_free(p->dropped[i]);
++                TA_FREEP(&p->dropped);
++                p->num_dropped = 0;
++            }
++            break;
++        case SDL_TEXTINPUT: {
++            // (Shift and AltGr are already in the text.)
++            int sdl_mod = SDL_GetModState(), mod = 0;
++            if (sdl_mod & (KMOD_LCTRL | KMOD_RCTRL))
++                mod |= MP_KEY_MODIFIER_CTRL;
++            if ((sdl_mod & KMOD_LALT) || ((sdl_mod & KMOD_RALT) && !mp_input_use_alt_gr(vo->input_ctx)))
++                mod |= MP_KEY_MODIFIER_ALT;
++            if (sdl_mod & (KMOD_LGUI | KMOD_RGUI))
++                mod |= MP_KEY_MODIFIER_META;
++            mp_input_put_key_utf8(vo->input_ctx, mod, bstr0(ev.text.text));
++            break;
++        }
++        case SDL_KEYDOWN:
++            // (Only keys that make no text: the rest come as SDL_TEXTINPUT.)
++            for (int i = 0; i < MP_ARRAY_SIZE(keys); i++) {
++                if (keys[i].sdl == ev.key.keysym.sym) {
++                    mp_input_put_key(vo->input_ctx, keys[i].mpv | modifiers(ev.key.keysym.mod));
++                    break;
++                }
++            }
++            break;
++        case SDL_MOUSEMOTION:
++            mp_input_set_mouse_pos(vo->input_ctx, ev.motion.x, ev.motion.y, false);
++            break;
++        case SDL_MOUSEBUTTONDOWN:
++        case SDL_MOUSEBUTTONUP:
++            for (int i = 0; i < MP_ARRAY_SIZE(mousebtns); i++) {
++                if (mousebtns[i].sdl == ev.button.button) {
++                    mp_input_put_key(vo->input_ctx, mousebtns[i].mpv |
++                        (ev.type == SDL_MOUSEBUTTONDOWN ? MP_KEY_STATE_DOWN : MP_KEY_STATE_UP));
++                    break;
++                }
++            }
++            break;
++        case SDL_MOUSEWHEEL: {
++            double multiplier = ev.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
++            if (ev.wheel.y)
++                mp_input_put_wheel(vo->input_ctx, ev.wheel.y > 0 ? MP_WHEEL_UP : MP_WHEEL_DOWN, abs(ev.wheel.y) * multiplier);
++            if (ev.wheel.x)
++                mp_input_put_wheel(vo->input_ctx, ev.wheel.x > 0 ? MP_WHEEL_RIGHT : MP_WHEEL_LEFT, abs(ev.wheel.x) * multiplier);
++            break;
++        }
++        }
++    }
++}
++
++const struct ra_ctx_fns ra_ctx_sdl = {
++    .type           = "opengl",
++    .name           = "sdl",
++    .description    = "SDL 2 (OpenGL ES)",
++    .reconfig       = sdl_reconfig,
++    .control        = sdl_control,
++    .wakeup         = sdl_wakeup,
++    .wait_events    = sdl_wait_events,
++    .init           = sdl_init,
++    .uninit         = sdl_uninit,
++};

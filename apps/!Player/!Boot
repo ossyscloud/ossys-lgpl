@@ -1,0 +1,16 @@
+#!/bin/sh
+# !Boot for Player: the sound and video files mpv plays.
+filer type mp3 "$APP/!Run"
+filer type ogg "$APP/!Run"
+filer type oga "$APP/!Run"
+filer type opus "$APP/!Run"
+filer type flac "$APP/!Run"
+filer type wav "$APP/!Run"
+filer type m4a "$APP/!Run"
+filer type aac "$APP/!Run"
+filer type mp4 "$APP/!Run"
+filer type m4v "$APP/!Run"
+filer type mkv "$APP/!Run"
+filer type webm "$APP/!Run"
+filer type mov "$APP/!Run"
+filer type avi "$APP/!Run"

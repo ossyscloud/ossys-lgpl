@@ -22,7 +22,9 @@ function under(dir: string): string[] {
   return (readdirSync(new URL(dir, out), { recursive: true, withFileTypes: true }) as import("node:fs").Dirent[])
     .filter((e) => e.isFile()).map((e) => `${e.parentPath}/${e.name}`.slice(new URL(dir, out).pathname.length - dir.length));
 }
-const plotData = () => plotTools ? ["usr/share/gnuplot/6.0/", "etc/fonts/", "usr/share/fonts/", "usr/lib/fontconfig/"].flatMap(under) : [];
+// (Not Noto's two big fonts, 27 MB that nothing here draws with: fonts.conf names their directory and fontconfig skips it
+// when it is absent.)
+const plotData = () => plotTools ? ["usr/share/gnuplot/6.0/", "etc/fonts/", "usr/share/fonts/", "usr/lib/fontconfig/"].flatMap(under).filter((p) => !/\.(otf|ttf)$/.test(p) || !p.includes("/noto/")) : [];
 
 function files(): Record<string, URL> {
   const f: Record<string, URL> = {};

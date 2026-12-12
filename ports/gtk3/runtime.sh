@@ -8,6 +8,8 @@
 #     caladea, liberation          Caladea (Cambria's), Liberation Sans, Serif and Mono 2.1.5 (Arial's, Times New
 #                                  Roman's and Courier New's), each regular, bold, italic and bold italic; SIL Open
 #                                  Font Licence 1.1, beside them and in /usr/share/doc/fonts-<name> with a SOURCE note
+#   /usr/share/fonts/noto          (the fonts-noto port's, staged by it: Noto Sans CJK SC and Noto Color Emoji; here only
+#                                  named in fonts.conf and cached)
 #   /etc/fonts/fonts.conf          fontconfig's configuration: those fonts, the generic names, the caches, and
 #                                  the Office fonts' names for their stand-ins (Calibri is Carlito, Cambria
 #                                  Caladea, Arial and Helvetica Liberation Sans, Times New Roman and Times
@@ -26,7 +28,9 @@
 source "${OSSYS_ROOT:?the base checkout: pnpm ports sets it}/toolchains/ports/lib.sh"
 source "$(dirname "$0")/meson.sh"
 fc="$(port fontconfig)"
-want_from="$(cat "$gtk3/runtime.sh" "$ports/.gtk3.built" "$fc/fc-cache.c" "$fc/cache.ts" | sha256sum | cut -d' ' -f1)"
+"$repo/toolchains/ports/fonts-noto/build.sh"
+noto="$out/usr/share/fonts/noto"
+want_from="$(cat "$gtk3/runtime.sh" "$ports/.gtk3.built" "$fc/fc-cache.c" "$fc/cache.ts" "$noto/coverage" | sha256sum | cut -d' ' -f1)"
 [ "$(cat "$ports/.gtk3-runtime.built" 2>/dev/null)" = "$want_from" ] && exit 0
 
 share="$out/usr/share"
@@ -95,6 +99,7 @@ cat > "$out/etc/fonts/fonts.conf" <<'EOT'
   <dir>/usr/share/fonts/carlito</dir>
   <dir>/usr/share/fonts/caladea</dir>
   <dir>/usr/share/fonts/liberation</dir>
+  <dir>/usr/share/fonts/noto</dir>
   <dir>~/.local/share/fonts</dir>
   <cachedir>/usr/lib/fontconfig/cache</cachedir>
   <cachedir prefix="xdg">fontconfig</cachedir>
@@ -104,6 +109,17 @@ cat > "$out/etc/fonts/fonts.conf" <<'EOT'
   <alias><family>Serif</family><prefer><family>DejaVu Sans</family></prefer></alias>
   <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>
   <alias><family>Monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>
+  <!-- Noto Sans CJK SC and Noto Color Emoji (the fonts-noto port) come after the Latin families for every generic
+       name, so a character DejaVu lacks falls to them and nothing else does; emoji has the colour font first. The
+       cache knows each one's characters, so a file is opened only when a glyph from it is drawn. -->
+  <alias><family>sans-serif</family><default><family>Noto Sans CJK SC</family><family>Noto Color Emoji</family></default></alias>
+  <alias><family>serif</family><default><family>Noto Sans CJK SC</family><family>Noto Color Emoji</family></default></alias>
+  <alias><family>monospace</family><default><family>Noto Sans CJK SC</family><family>Noto Color Emoji</family></default></alias>
+  <alias><family>emoji</family><prefer><family>Noto Color Emoji</family></prefer></alias>
+  <match target="pattern">
+    <test name="lang" compare="contains"><string>und-zsye</string></test>
+    <edit name="family" mode="prepend" binding="same"><string>Noto Color Emoji</string></edit>
+  </match>
   <!-- Office's fonts, which are not here, by the fonts made to the same metrics. -->
   <alias binding="same"><family>Calibri</family><accept><family>Carlito</family></accept></alias>
   <alias binding="same"><family>Cambria</family><accept><family>Caladea</family></accept></alias>
@@ -127,7 +143,7 @@ EOT
 # image gives every directory the time 0, and fontconfig takes a cache whose recorded time differs as stale.)
 "$repo/toolchains/musl/ossys-cc" -pthread -O2 -o "$ports/fc-cache.wasm" "$fc/fc-cache.c" $($pkgconfig --static --cflags --libs fontconfig)
 node "$fc/cache.ts" "$ports/fc-cache.wasm" "$out/usr/lib/fontconfig/cache" "/usr/share/fonts/dejavu=$share/fonts/dejavu" \
-  $(for f in $office_fonts; do printf '/usr/share/fonts/%s=%s ' "$f" "$share/fonts/$f"; done)
+  $(for f in $office_fonts; do printf '/usr/share/fonts/%s=%s ' "$f" "$share/fonts/$f"; done) "/usr/share/fonts/noto=$noto"
 
 cp "$dev"/share/glib-2.0/schemas/*.gschema.xml "$share/glib-2.0/schemas/"
 "$native/bin/glib-compile-schemas" --strict "$share/glib-2.0/schemas"

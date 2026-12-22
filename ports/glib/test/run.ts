@@ -1,5 +1,5 @@
 // Runs glibtest (GLib on OSSys: components/ossys-lgpl/ports/gtk3/NOTES.md, stage 1) inside OSSys on the whole stack in
-// Node, with the tools its g_spawn calls run (echo, pwd, sh). Build it first (build.sh beside this file).
+// Node, with the tools its g_spawn calls run (echo, pwd, cat, ls, sh). Build it first (build.sh beside this file).
 // In the build environment:
 //
 //   node components/ossys-lgpl/ports/glib/test/run.ts [part]
@@ -16,7 +16,7 @@ const part = process.argv[2] ?? "";
 const s = await bootStack({}, {}, { mounts: "/=memfs /dev=devfs /proc=procfs" });
 for (const dir of ["bin", "etc", "tmp"]) await s.root.createDirAtAsync(dir, 0o777);
 const coreutils = readFileSync(new URL("coreutils", out));
-for (const name of ["echo", "pwd"]) await install(s, `bin/${name}`, coreutils);
+for (const name of ["echo", "pwd", "cat", "ls"]) await install(s, `bin/${name}`, coreutils);
 await install(s, "bin/sh", readFileSync(new URL("dash", out)));
 
 const problems: string[] = [];

@@ -6,6 +6,7 @@
 // as GLib's users do. Built by components/ossys-lgpl/ports/glib/test/build.sh; run by run.ts beside it. Ends "PASS".
 #include <gio/gio.h>
 #include <glib-unix.h>
+#include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -268,6 +269,29 @@ static void test_spawn(void) {
   g_main_loop_run(l);
   g_main_loop_unref(l);
   CHECK(WIFEXITED(watched_status) && WEXITSTATUS(watched_status) == 3, "child watch status %d", watched_status);
+  // As GTK's lpr back end spawns lpr: the job on a pipe to the child's standard input, descriptors not left open. The
+  // child must see the end of its input when this end is closed (no copy of the write end left in it), and must not
+  // be given a descriptor of this process's that is not close-on-exec (40 here).
+  int spare[2];
+  CHECK(pipe(spare) == 0 && dup2(spare[1], 40) == 40, "a descriptor to leak");
+  gint in = -1, outfd = -1;
+  gchar *argv4[] = { "sh", "-c", "cat; ls /proc/self/fd >&2", NULL };
+  gint errfd = -1;
+  CHECK(g_spawn_async_with_pipes(NULL, argv4, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL, &pid, &in, &outfd, &errfd, &e),
+    "spawn with pipes: %s", e ? e->message : "?");
+  g_clear_error(&e);
+  CHECK(write(in, "job\n", 4) == 4 && close(in) == 0, "the job written");
+  char got[256] = { 0 }, fds[256] = { 0 };
+  ssize_t n, at = 0;
+  while (at < (ssize_t) sizeof got - 1 && (n = read(outfd, got + at, sizeof got - 1 - at)) > 0) at += n;
+  for (at = 0; at < (ssize_t) sizeof fds - 1 && (n = read(errfd, fds + at, sizeof fds - 1 - at)) > 0; ) at += n;
+  status = -1;
+  CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0, "the child saw the end of its input and ended: status %d", status);
+  CHECK(strcmp(got, "job\n") == 0, "the job came through: %s", got);
+  gboolean leaked = FALSE;
+  for (gchar **l = g_strsplit_set(fds, "\n ", -1), **p = l; *p; p++) leaked |= strcmp(*p, "40") == 0 || atoi(*p) == spare[1] || atoi(*p) == spare[0];
+  CHECK(!leaked && fds[0] == '0', "no descriptor of this process leaked into the child: %s", g_strdelimit(fds, "\n", ' '));
+  close(outfd); close(errfd); close(40); close(spare[0]); close(spare[1]);
 }
 
 int main(int argc, char **argv) {

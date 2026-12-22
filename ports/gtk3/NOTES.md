@@ -93,8 +93,15 @@ handlers through its own table (`signallist.i`) and needs none.
 
 **Asyncify.** A GTK program names `fork` (g_spawn's fallback) and `setjmp` (libpng's errors), so
 `ossys-cc` instruments it with Asyncify. Kept at first, for correctness; measured in "Results".
-GLib uses `posix_spawn` (done by the kernel) only with no working directory, no closing of
-descriptors and no automatic reaping: Geany's Build commands set a working directory, so they fork.
+GLib used `posix_spawn` (done by the kernel) only with no working directory, no closing of
+descriptors and no automatic reaping: Geany's Build commands set a working directory, so they forked.
+Since 22 Dec 2026 (ADR 0099) `glib/gspawn-posix-spawn.patch` has every spawn without a child setup
+function go through `posix_spawn` (the working directory a `chdir` file action, the descriptors left
+open closed by close actions, a child to be reaped automatically reaped by a child watch), and Geany
+and Mousepad are linked with `GTK_SJLJ=1` (`link.sh`): `-ossys-sjlj`, no Asyncify, the libraries that
+call setjmp in their sjlj flavours (`gdk-pixbuf-sjlj`, `cairo-sjlj`, `sjlj-libs`), so libpng's errors
+are still errors the program is told of (`test/sjlj.c`), and Asyncify only on the functions at their
+waits (`geany.freeze`, `mousepad.freeze`), so a suspended session freezes them there.
 
 **No GL.** GTK 3 needs libepoxy to build; on X it uses GL only for GtkGLArea and to draw GL contexts.
 libepoxy is built with its GLX dispatch (GTK's X11 code includes `epoxy/glx.h`) and finds no libGL at
@@ -208,11 +215,13 @@ Node. Geany: 38.7 MB (Asyncify, fpcast, the 36 plugins). Its data is 4.2 MB (tag
 Built: GLib 5.8 MB of static libraries, GTK 12.4 MB, HarfBuzz 3.1 MB, cairo 1.6 MB (nothing of them in the
 image but what programs link).
 
-**Asyncify** is kept: GLib's g_spawn forks for anything with a working directory or without
+**Asyncify** was kept at first: GLib's g_spawn forked for anything with a working directory or without
 `G_SPAWN_LEAVE_DESCRIPTORS_OPEN` (Geany's Build), and libpng's errors longjmp. Without it the program
-halves. Then g_spawn would need posix_spawn for those cases (`posix_spawn_file_actions_addchdir_np` and
-close actions for the descriptors left open: a small patch to GLib), and a corrupt PNG would end the
-program. That is a choice for the user.
+halves. Since 22 Dec 2026 Geany and Mousepad have none (above, "Asyncify"): Geany 20.0 MB (42.2 MB with
+it; 6.8 MB served, 10.6), Mousepad 16.9 MB (35.9 MB; 5.9 served, 9.1), and a window drawn 0.3 to 0.5 s sooner on a first start
+(`docs/perf-baseline.md`, "GTK starts, 22 Dec 2026"). AbiWord, Gnumeric, Claws Mail and HexChat keep
+Asyncify until their recipes are changed the same way (each needs its own objects that call setjmp
+compiled with `-ossys-sjlj`, and its own wait-path list).
 
 **Build times** (4 jobs, a loaded machine): GLib about 3 min, GTK 31 min, the rest of the stack about 10 min,
 Geany with its plugins about 8 min (each plugin is compiled twice).

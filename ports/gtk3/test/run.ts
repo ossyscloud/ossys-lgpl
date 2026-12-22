@@ -11,7 +11,7 @@
 //
 // GTK_TIMEOUT (seconds, default 400) bounds the script; with GTK_VERBOSE set the console is shown as it comes.
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
-import { bootStack, install, root, SURFACE, SURFACE_STATE, surfaceOf, type DisplayCommand, type DisplayEvent, type RawInputKind, type Stack } from "@ossys/test-kit";
+import { bootStack, install, root, runProgram, SURFACE, SURFACE_STATE, surfaceOf, type DisplayCommand, type DisplayEvent, type RawInputKind, type Stack } from "@ossys/test-kit";
 
 const here = new URL(".", import.meta.url);
 const ports = new URL(".cache/ports/", root);
@@ -46,7 +46,7 @@ const etc = new URL("packages/image/root/etc/", root);
 for (const f of readdirSync(etc)) if (lstatSync(new URL(f, etc)).isFile()) await install(s, `etc/${f}`, readFileSync(new URL(f, etc)), 0o644);
 const out = new URL("out/bin/", ports);
 const coreutils = readFileSync(new URL("coreutils", out));
-for (const name of ["sleep", "mkdir", "cat", "rm", "head", "tail", "seq", "tr", "true", "echo", "env", "cut", "date"]) await install(s, `bin/${name}`, coreutils);
+for (const name of ["sleep", "mkdir", "cat", "rm", "head", "tail", "seq", "tr", "true", "echo", "env", "cut", "date", "pwd"]) await install(s, `bin/${name}`, coreutils);
 for (const name of ["bash", "sh", "grep", "sed"]) await install(s, `bin/${name}`, readFileSync(new URL(name, out)));
 await install(s, "bin/gtkhello", readFileSync(new URL(".cache/programs/posix/gtkhello.wasm", root)));
 await tree(s, new URL("x11/root/usr", ports).pathname, "usr");
@@ -57,6 +57,16 @@ const loaded = await s.kernel.load("wimp");
 if (!loaded.ok) throw new Error(`could not load the Wimp: ${loaded.error}`);
 
 const problems: string[] = [];
+// The libraries as a program without Asyncify links them (test/sjlj.c): a corrupt PNG is an error, and g_spawn needs no fork.
+{
+  const wasm = new URL(".cache/programs/posix/gtksjlj.wasm", root);
+  const { result } = await runProgram(s, wasm, "gtksjlj", 60_000);
+  const text = result.output.replaceAll("\r\n", "\n").trimEnd();
+  const ok = result.exit === 0 && text.endsWith("PASS");
+  console.log(`${ok ? "pass" : "FAIL"} without Asyncify (sjlj.c): exit ${result.exit}`);
+  console.log(text.split("\n").map((l) => `  | ${l}`).join("\n"));
+  if (!ok) problems.push("sjlj.c");
+}
 const hex = (v: number) => v.toString(16).padStart(6, "0");
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 type Open = Extract<DisplayCommand, { type: "window-open"; kind: "canvas" }>;

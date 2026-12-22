@@ -17,3 +17,14 @@ if [ ! -f "$dir/gtkhello.wasm" ] || [ "$here/hello.c" -nt "$dir/gtkhello.wasm" ]
   rm -f "$dir/gtkhello.o"
   echo "built posix/gtkhello ($(( $(stat -c %s "$dir/gtkhello.wasm") / 1024 )) KiB, linked in $(( $(date +%s) - t0 )) s)"
 fi
+# sjlj.c, linked as Geany and Mousepad are, without Asyncify (../link.sh, GTK_SJLJ=1): a corrupt PNG an error, not the
+# program's end, and g_spawn with no fork. .cache/programs/posix/gtksjlj.wasm, run by run.ts before the X session.
+"$(port gdk-pixbuf-sjlj)/build.sh"
+"$(port cairo-sjlj)/build.sh"
+if [ ! -f "$dir/gtksjlj.wasm" ] || [ "$here/sjlj.c" -nt "$dir/gtksjlj.wasm" ] || [ "$dev/lib/libgtk-3.a" -nt "$dir/gtksjlj.wasm" ] \
+  || [ "$ports/gdk-pixbuf-sjlj/lib/libgdk_pixbuf-2.0.a" -nt "$dir/gtksjlj.wasm" ] || [ "$dev/lib/libglib-2.0.a" -nt "$dir/gtksjlj.wasm" ]; then
+  nice "$CC" -pthread -O2 -Wall -Werror -ossys-sjlj $(pc --cflags gtk+-3.0) -c "$here/sjlj.c" -o "$dir/gtksjlj.o"
+  GTK_SJLJ=1 gtk_link "$dir/gtksjlj.wasm" -Wl,--strip-all "$dir/gtksjlj.o" $(pc --libs gtk+-3.0)
+  rm -f "$dir/gtksjlj.o"
+  echo "built posix/gtksjlj ($(( $(stat -c %s "$dir/gtksjlj.wasm") / 1024 )) KiB)"
+fi

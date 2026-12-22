@@ -1,7 +1,7 @@
 // GLib on OSSys (components/ossys-lgpl/ports/gtk3/NOTES.md, stage 1): the main loop with a timeout and a descriptor
 // source, a GObject with properties and signals (handlers called through GObject's generic marshaller, so
 // through OSSys's libffi, components/ossys-lgpl/ports/glib/ffi.c), closures, threads, GRegex, GIO's files, a key
-// file, and g_spawn both ways (posix_spawn, and fork for a working directory). Linked with
+// file, and g_spawn without and with a working directory (both by posix_spawn since gspawn-posix-spawn.patch). Linked with
 // OSSYS_CC_FPCAST=1, as every GTK program is: it also calls functions through pointers of the wrong type,
 // as GLib's users do. Built by components/ossys-lgpl/ports/glib/test/build.sh; run by run.ts beside it. Ends "PASS".
 #include <gio/gio.h>
@@ -242,7 +242,8 @@ static void test_misc(void) {
   g_ptr_array_unref(a);
 }
 
-// ---- g_spawn: with no working directory (GLib uses posix_spawn) and with one (GLib forks), and a child watch.
+// ---- g_spawn: with no working directory and with one (both posix_spawn, gspawn-posix-spawn.patch; GLib forked for the
+// second before), and a child watch.
 static int watched_status = -1;
 static void child_gone(GPid pid, gint status, gpointer data) { watched_status = status; g_spawn_close_pid(pid); g_main_loop_quit(data); }
 static void test_spawn(void) {
@@ -255,7 +256,7 @@ static void test_spawn(void) {
   g_free(out); g_clear_error(&e);
   gchar *argv2[] = { "pwd", NULL };
   CHECK(g_spawn_sync("/tmp", argv2, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, &out, NULL, &status, &e),
-    "spawn (fork): %s", e ? e->message : "?");
+    "spawn (working directory): %s", e ? e->message : "?");
   CHECK(out && strcmp(out, "/tmp\n") == 0, "pwd output %s", out);
   g_free(out); g_clear_error(&e);
   GPid pid;

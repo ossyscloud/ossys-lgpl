@@ -11,13 +11,14 @@
 # program has none): local files only, GSettings in memory. Nothing in the image.
 #
 # GModule is GLib's dl backend over the C library's dlopen: a program that loads nothing fails to
-# load; Geany supplies its own dlopen over a table of plugins compiled in (../geany).
+# load; Geany supplies its own dlopen over a table of plugins compiled in (../geany). One change of OSSys's own:
+# gspawn-posix-spawn.patch (below).
 source "${OSSYS_ROOT:?the base checkout: pnpm ports sets it}/toolchains/ports/lib.sh"
 source "$(port gtk3)/meson.sh"
 here="$(port glib)"
 ffih="$(port python-sci)/ffi/ffi.h"
 OSSYS_PORT_THREADS=1 "$(port zlib)/build.sh"
-m_up_to_date glib pcre2 zlib-threads glib-native "$here/ffi.c" "$ffih" && [ -f "$dev/lib/libglib-2.0.a" ] && exit 0
+m_up_to_date glib pcre2 zlib-threads glib-native "$here/ffi.c" "$ffih" "$here/gspawn-posix-spawn.patch" && [ -f "$dev/lib/libglib-2.0.a" ] && exit 0
 
 # OSSys's libffi (fpcast), as libffi for GLib's gobject.
 mkdir -p "$ports/glib-ffi"
@@ -36,6 +37,11 @@ Cflags: -I\${includedir}
 EOT
 
 src="$(fetch https://download.gnome.org/sources/glib/2.88/glib-2.88.4.tar.xz 25fd169f3b2f91fe2391ad297883ce0fcf30c69fc789ffd1c9672d1332b1c5a8)"
+# g_spawn is posix_spawn's (gspawn-posix-spawn.patch) with a working directory, descriptors to close or a child to
+# reap automatically too, where GLib forks elsewhere: posix_spawn is the kernel's (no copy of the process is made),
+# and a GTK program built without Asyncify (../gtk3/link.sh, GTK_SJLJ) cannot fork. Only a spawn with a child setup
+# function (Gnumeric's solvers) still forks, and fails, saying so, in a program that cannot.
+m_patch "$src" "$here/gspawn-posix-spawn.patch"
 cd "$src"
 m_build -Dtests=false -Dinstalled_tests=false -Dnls=disabled -Dlibmount=disabled -Dselinux=disabled -Dxattr=false \
   -Dman-pages=disabled -Ddocumentation=false -Dintrospection=disabled -Dsysprof=disabled -Dlibelf=disabled \

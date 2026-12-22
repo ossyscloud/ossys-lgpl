@@ -1,0 +1,211 @@
+--- a/glib/gspawn-posix.c
++++ b/glib/gspawn-posix.c
+@@ -1013,7 +1013,13 @@
+                 gint        stderr_fd,
+                 const gint *source_fds,
+                 const gint *target_fds,
+-                gsize       n_fds)
++                gsize       n_fds
++#ifdef __wasm__
++                , const gchar *working_directory,
++                gboolean    close_descriptors,
++                gboolean    search_path_from_envp
++#endif
++                )
+ {
+   pid_t pid;
+   gint *duped_source_fds = NULL;
+@@ -1068,6 +1074,19 @@
+   if (r != 0)
+     goto out_free_spawnattr;
+ 
++#ifdef __wasm__
++  /* OSSys: the child's working directory is a file action, done before the others as fork_exec's
++   * child does it before its dup2s; and a program named by a relative path is found from it, as
++   * the child's execve would find it (the kernel does the actions on a copy, and takes the
++   * program's path as given). */
++  if (working_directory != NULL)
++    {
++      r = posix_spawn_file_actions_addchdir_np (&file_actions, working_directory);
++      if (r != 0)
++        goto out_close_fds;
++    }
++#endif
++
+   /* Redirect pipes as required */
+ 
+   if (stdin_fd >= 0)
+@@ -1204,10 +1223,89 @@
+         goto out_close_fds;
+     }
+ 
++#ifdef __wasm__
++  /* OSSys: the descriptors left open but not given to the child (G_SPAWN_LEAVE_DESCRIPTORS_OPEN not
++   * set) are closed in it, as do_exec's closefrom would: each one /proc/self/fd lists, above
++   * standard error, that is not a target nor closed already. */
++  if (close_descriptors)
++    {
++      DIR *dir = opendir ("/proc/self/fd");
++      struct dirent *de;
++      int dir_fd = dir != NULL ? dirfd (dir) : -1;
++
++      while (dir != NULL && (de = readdir (dir)) != NULL)
++        {
++          gchar *end;
++          long fd = strtol (de->d_name, &end, 10);
++          gboolean keep = de->d_name[0] == '\0' || *end != '\0' || fd <= 2 || fd == dir_fd;
++
++          for (i = 0; !keep && i < n_fds; i++)
++            keep = target_fds[i] == fd || duped_source_fds[i] == fd;
++          for (elem = child_close; !keep && elem != NULL; elem = elem->next)
++            keep = GPOINTER_TO_INT (elem->data) == fd;
++          if (!keep && (fcntl ((int) fd, F_GETFD) & FD_CLOEXEC) == 0)
++            {
++              r = posix_spawn_file_actions_addclose (&file_actions, (int) fd);
++              if (r != 0)
++                break;
++            }
++        }
++      if (dir != NULL)
++        closedir (dir);
++      if (r != 0)
++        goto out_close_fds;
++    }
++#endif
++
+   argv_pass = file_and_argv_zero ? argv + 1 : argv;
+   if (envp == NULL)
+     envp = (const gchar * const *) environ;
+ 
++#ifdef __wasm__
++  {
++    /* OSSys: what the kernel's posix_spawnp would not do: a relative path found from the working
++     * directory given, the search along the PATH of the child's environment
++     * (G_SPAWN_SEARCH_PATH_FROM_ENVP), and, with a working directory, the search along this
++     * process's PATH, whose relative entries are the working directory's. */
++    gchar *found = NULL;
++
++    if (working_directory != NULL && strchr (argv[0], '/') != NULL && !g_path_is_absolute (argv[0]))
++      found = g_build_filename (working_directory, argv[0], NULL);
++    else if ((search_path_from_envp || (search_path && working_directory != NULL)) && strchr (argv[0], '/') == NULL)
++      {
++        const gchar *path = search_path_from_envp ? g_environ_getenv ((gchar **) envp, "PATH") : g_getenv ("PATH");
++        gchar **dirs = path != NULL ? g_strsplit (path, ":", -1) : NULL;
++
++        for (i = 0; dirs != NULL && dirs[i] != NULL && found == NULL; i++)
++          {
++            gchar *dir = dirs[i][0] == '\0' ? g_strdup (".") : g_strdup (dirs[i]);
++            gchar *full = g_path_is_absolute (dir) || working_directory == NULL ? g_build_filename (dir, argv[0], NULL)
++                          : g_build_filename (working_directory, dir, argv[0], NULL);
++
++            if (access (full, X_OK) == 0)
++              found = full;
++            else
++              g_free (full);
++            g_free (dir);
++          }
++        g_strfreev (dirs);
++        if (path != NULL && found == NULL)
++          {
++            r = ENOENT;
++            goto out_close_fds;
++          }
++      }
++    if (found != NULL)
++      {
++        r = posix_spawn (&pid, found, &file_actions, &attr, (char * const *) argv_pass, (char * const *) envp);
++        g_free (found);
++        if (r == 0 && child_pid != NULL)
++          *child_pid = pid;
++        goto out_close_fds;
++      }
++  }
++#endif
++
+   /* Don't search when it contains a slash. */
+   if (!search_path || strchr (argv[0], '/') != NULL)
+     r = posix_spawn (&pid, argv[0], &file_actions, &attr, (char * const *) argv_pass, (char * const *) envp);
+@@ -1247,6 +1345,14 @@
+           _g_spawn_invalid_source_fd (pipefd->fds[G_UNIX_PIPE_END_WRITE], source_fds, n_fds, error));
+ }
+ 
++#ifdef __wasm__
++/* OSSys: a child spawned to be reaped automatically is reaped by its child watch; nothing else is done. */
++static void
++reap_child_nothing (GPid pid, gint wait_status, gpointer user_data)
++{
++}
++#endif
++
+ static gboolean
+ fork_exec (gboolean              intermediate_child,
+            const gchar          *working_directory,
+@@ -1332,8 +1438,19 @@
+   child_close_fds[n_child_close_fds++] = -1;
+ 
+ #ifdef POSIX_SPAWN_AVAILABLE
++#ifdef __wasm__
++  /* OSSys: every spawn without a child setup function is a posix_spawn, which the kernel does (no
++   * copy of this process is made, and a program built without Asyncify cannot fork): the working
++   * directory, the closing of descriptors and the search along the environment's PATH are done by
++   * it too (do_posix_spawn). A child reaped automatically (no G_SPAWN_DO_NOT_REAP_CHILD) is reaped
++   * by a child watch on the default main context rather than by an intermediate child. A child
++   * setup function has to run in a copy of this process: that spawn forks, as before (and fails,
++   * saying so, in a program that cannot fork). */
++  if (child_setup == NULL)
++#else
+   if (!intermediate_child && working_directory == NULL && !close_descriptors &&
+       !search_path_from_envp && child_setup == NULL)
++#endif
+     {
+       g_trace_mark (G_TRACE_CURRENT_TIME, 0,
+                     "GLib", "posix_spawn",
+@@ -1346,14 +1463,28 @@
+                                stderr_to_null,
+                                child_inherits_stdin,
+                                file_and_argv_zero,
++#ifdef __wasm__
++                               child_pid != NULL ? child_pid : &pid,
++#else
+                                child_pid,
++#endif
+                                child_close_fds,
+                                stdin_fd,
+                                stdout_fd,
+                                stderr_fd,
+                                source_fds,
+                                target_fds,
+-                               n_fds);
++                               n_fds
++#ifdef __wasm__
++                               , working_directory,
++                               close_descriptors,
++                               search_path_from_envp
++#endif
++                               );
++#ifdef __wasm__
++      if (status == 0 && intermediate_child)
++        g_child_watch_add (child_pid != NULL ? *child_pid : pid, reap_child_nothing, NULL);
++#endif
+       if (status == 0)
+         goto success;
+ 
+@@ -1375,6 +1506,10 @@
+        * per standard gspawn behaviour. */
+       g_debug ("posix_spawn failed (ENOEXEC), fall back to regular gspawn");
+     }
++#ifdef __wasm__
++  else
++    g_trace_mark (G_TRACE_CURRENT_TIME, 0, "GLib", "fork", "posix_spawn avoided (child_setup specified)");
++#else
+   else
+     {
+       g_trace_mark (G_TRACE_CURRENT_TIME, 0,
+@@ -1386,6 +1521,7 @@
+                     !search_path_from_envp ? "" : "(using envp for search path) ",
+                     child_setup == NULL ? "" : "(child_setup specified) ");
+     }
++#endif
+ #endif /* POSIX_SPAWN_AVAILABLE */
+ 
+   /* Choose a search path. This has to be done before calling fork()

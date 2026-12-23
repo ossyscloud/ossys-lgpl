@@ -25,12 +25,18 @@ this component's.
 The programs' own sources are not kept here: each recipe fetches its release
 by URL and checks it by SHA-256. The image carries each program's licence and
 a SOURCE note in /usr/share/doc/<name> (or an application's doc/).
+Those releases, with this repository's files at the commit the base pins
+and the base's build scripts, are the corresponding source of the binaries
+built from them; README.md, "Corresponding source", says how it is to be
+offered with them.
 
 
 Files under a program's licence, by recipe
 
 ports/gtk3/print-backends.patch, static-print-backends.patch
     GTK 3, LGPL-2.1-or-later.
+ports/glib/gspawn-posix-spawn.patch
+    GLib, LGPL-2.1-or-later.
 ports/mpv/patches/sdl-drop-files.patch, sdl-gl-context.patch,
 subprocess-spawn.patch
     mpv, LGPL-2.1-or-later (its -Dgpl=false build).
@@ -38,9 +44,11 @@ ports/gnuplot/ossys.patch
     gnuplot, under gnuplot's licence (changes as a patch to the release, as
     that licence asks); its text, the release's Copyright file, is
     LICENSES/gnuplot-Copyright.txt.
-ports/fluidsynth, ports/calc, ports/enchant, ports/gspell
-    Edits made in place by build.sh: FluidSynth, Enchant and gspell
-    LGPL-2.1-or-later, calc LGPL-2.1-only.
+ports/fluidsynth, ports/calc, ports/enchant, ports/gspell, ports/gdk-pixbuf,
+ports/gtksourceview, ports/pango, ports/libplacebo
+    Edits made in place by build.sh: FluidSynth, Enchant, gspell,
+    gdk-pixbuf, GtkSourceView and Pango LGPL-2.1-or-later, calc
+    LGPL-2.1-only, libplacebo LGPL-2.1-or-later.
 
 Everything else here is OSSys's own, under LGPL-2.1-or-later, among them gtk3's meson.sh, link.sh and
 runtime.sh, glib/ffi.c, gspell/names.c, gnuplot/nofork.c, fontconfig's

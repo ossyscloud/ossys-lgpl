@@ -85,8 +85,8 @@ install -D -m 644 "$src/gcem/LICENSE" "$out/usr/share/doc/fluidsynth/gcem-LICENS
 
 # --- The soundfont: TimGM6mb, from Debian's source package (its upstream tarball, unchanged). ---
 sf="$ports/timgm6mb-soundfont_1.3.orig.tar.gz" sfdeb="$ports/timgm6mb-soundfont_1.3-5.debian.tar.xz"
-[ -f "$sf" ] || curl -fsSL -o "$sf" https://deb.debian.org/debian/pool/main/t/timgm6mb-soundfont/timgm6mb-soundfont_1.3.orig.tar.gz
-[ -f "$sfdeb" ] || curl -fsSL -o "$sfdeb" https://deb.debian.org/debian/pool/main/t/timgm6mb-soundfont/timgm6mb-soundfont_1.3-5.debian.tar.xz
+[ -f "$sf" ] || curl -fsSL -o "$sf" https://snapshot.debian.org/archive/debian/20150728T222424Z/pool/main/t/timgm6mb-soundfont/timgm6mb-soundfont_1.3.orig.tar.gz
+[ -f "$sfdeb" ] || curl -fsSL -o "$sfdeb" https://snapshot.debian.org/archive/debian/20210313T024404Z/pool/main/t/timgm6mb-soundfont/timgm6mb-soundfont_1.3-5.debian.tar.xz
 echo "af8f3a00e416dfb262bcaa904a1c84df04a51b72bbc1313aed012bc754bdf99b  $sf" | sha256sum -c - >/dev/null
 echo "993893c5b6265a3f7972a38d055d450d08873d097a2a2c41b010bd1858cc068c  $sfdeb" | sha256sum -c - >/dev/null
 gpl="$ports/gpl-2.0.txt"

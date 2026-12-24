@@ -53,3 +53,44 @@ ports/gtksourceview, ports/pango, ports/libplacebo
 Everything else here is OSSys's own, under LGPL-2.1-or-later, among them gtk3's meson.sh, link.sh and
 runtime.sh, glib/ffi.c, gspell/names.c, gnuplot/nofork.c, fontconfig's
 fc-cache.c and cache.ts, and the wait-path lists (*.freeze).
+
+Programs' licences, by recipe
+
+The licence of what each recipe here builds, as the image carries it (the
+program's own; several where a recipe builds several, or links in
+another's). The base's licences recipe reads this list into
+/usr/share/doc/SOURCES.json and the Source code page; a recipe missing from
+it stops that recipe.
+
+    atk               LGPL-2.1-or-later
+    cairo             LGPL-2.1-only OR MPL-1.1
+    cairo-sjlj        LGPL-2.1-only OR MPL-1.1
+    calc              LGPL-2.1-only
+    dictionaries      MIT-like (SCOWL), parts public domain
+    enchant           LGPL-2.1-or-later
+    fluidsynth        LGPL-2.1-or-later; gcem Apache-2.0; the TimGM6mb soundfont GPL-2.0
+    fontconfig        MIT
+    fribidi           LGPL-2.1-or-later
+    gdk-pixbuf        LGPL-2.1-or-later
+    gdk-pixbuf-sjlj   LGPL-2.1-or-later
+    glib              LGPL-2.1-or-later
+    glib-native       LGPL-2.1-or-later; zlib Zlib; PCRE2 BSD-3-Clause; libffi MIT: used only while building, not in the image
+    gmp               LGPL-3.0-or-later OR GPL-2.0-or-later
+    gnuplot           gnuplot (its own licence; modified)
+    gnutls            LGPL-2.1-or-later
+    graphviz          EPL-1.0; GTS LGPL-2.0-or-later; Expat MIT
+    gspell            LGPL-2.1-or-later
+    gtk2              LGPL-2.1-or-later
+    gtk3              LGPL-2.1-or-later; Adwaita icon theme CC-BY-SA-3.0 OR LGPL-3.0; DejaVu fonts Bitstream-Vera; Liberation, Carlito and Caladea fonts OFL-1.1
+    gtksourceview     LGPL-2.1-or-later
+    harfbuzz          MIT
+    hunspell          MPL-1.1 OR GPL-2.0-or-later OR LGPL-2.1-or-later
+    libass            ISC
+    libepoxy          MIT
+    libgsf            LGPL-2.1-only
+    libplacebo        LGPL-2.1-or-later; Jinja2 and MarkupSafe BSD-3-Clause, used only while building
+    libtasn1          LGPL-2.1-or-later
+    mpv               LGPL-2.1-or-later
+    nettle            LGPL-3.0-or-later OR GPL-2.0-or-later
+    pango             LGPL-2.1-or-later
+    pcre2             BSD-3-Clause

@@ -2,7 +2,7 @@
 // base's packages/personalities/test/tools.test.ts with the split. Skipped if they are not built (pnpm ports).
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
-import { bootStack, FsOpenFlags, out, type Stack } from "@ossys/test-kit";
+import { bootStack, FsOpenFlags, out, programs, type Stack } from "@ossys/test-kit";
 
 const ready = ["usr/bin/less", "usr/bin/diff", "usr/bin/file", "usr/bin/top", "usr/bin/killall", "bin/xz", "bin/bzip2", "usr/bin/zip", "usr/bin/rsync", "usr/bin/wget"]
   .every((p) => existsSync(new URL(p, out)));
@@ -13,6 +13,7 @@ const USR_BIN = ["less", "lessecho", "diff", "cmp", "diff3", "sdiff", "patch", "
 // calc, with the files of /usr/share/calc the test uses (its key bindings, a resource file, a help page).
 const CALC = ["usr/bin/calc", "usr/share/calc/bindings", "usr/share/calc/pi.cal", "usr/share/calc/help/sqrt"];
 const built = (p: string) => existsSync(new URL(p, out));
+const mt32 = new URL("mt32emu/mt32.wasm", programs);
 // gnuplot and Graphviz, with what they read: gnuplot's help and prologues, gvpr's library, and the fonts with fontconfig's
 // configuration and cache (components/ossys-lgpl/ports/gtk3/runtime.sh), which Pango reads.
 const PLOT = ["usr/bin/gnuplot", "usr/bin/dot", "usr/bin/neato", "usr/bin/circo", "usr/bin/sfdp", "usr/bin/gvpr", "usr/bin/gc", "usr/bin/tred"];
@@ -103,4 +104,12 @@ describe.skipIf(!ready)("the everyday tools", () => {
     expect(got).toBe("p.png: PNG image data, 400 x 300\n1\n>Waves<\n%PDF-\n10\ngnuplot> print 1+\n         line 0: invalid expression\n6\n"
       + "2\nCluster A\nCluster B\n>bold<\n>across<\ng.png: PNG image data\n%PDF-\n4\ngraph\n4\n4 nodes, 4 edges\n 4 G (g.dot)\n4\n");
   }, 180_000);
+  // (The library DOSBox Staging's MT-32 device is: built with its test by ports/mt32emu, nothing of it in the image.)
+  it.skipIf(!existsSync(mt32))("libmt32emu links and runs: a context, a ROM it does not know refused, the synthesiser refused without ROMs", async () => {
+    const f = await s.root.openAtAsync("bin/mt32test", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(readFileSync(mt32));
+    await f.value.dropAsync();
+    expect(await s.run("/bin/mt32test", 60_000)).toBe("mt32emu: 2.8.6, junk ROM -1, open without ROMs -4\n");
+  }, 60_000);
 });

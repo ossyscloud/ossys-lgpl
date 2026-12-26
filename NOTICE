@@ -91,6 +91,7 @@ it stops that recipe.
     libplacebo        LGPL-2.1-or-later; Jinja2 and MarkupSafe BSD-3-Clause, used only while building
     libtasn1          LGPL-2.1-or-later
     mpv               LGPL-2.1-or-later
+    mt32emu           LGPL-2.1-or-later
     nettle            LGPL-3.0-or-later OR GPL-2.0-or-later
     pango             LGPL-2.1-or-later
     pcre2             BSD-3-Clause

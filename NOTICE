@@ -50,6 +50,11 @@ ports/gtksourceview, ports/pango, ports/libplacebo, ports/glibmm, ports/gtkmm
     gdk-pixbuf, GtkSourceView and Pango LGPL-2.1-or-later, calc
     LGPL-2.1-only, libplacebo LGPL-2.1-or-later, glibmm, pangomm, atkmm and
     gtkmm (their build descriptions only) LGPL-2.1-or-later.
+ports/babl, ports/librsvg
+    Edits made in place by build.sh: babl (its meson.build and
+    babl-extension.c) LGPL-3.0-or-later; librsvg (rsvg-css.c)
+    LGPL-2.0-or-later; libcroco's global names, renamed by a header the
+    recipe writes, LGPL-2.1-only.
 
 Everything else here is OSSys's own, under LGPL-2.1-or-later, among them gtk3's meson.sh, link.sh and
 runtime.sh, glib/ffi.c, gspell/names.c, gnuplot/nofork.c, fontconfig's
@@ -65,6 +70,7 @@ it stops that recipe.
 
     atk               LGPL-2.1-or-later
     atkmm             LGPL-2.1-or-later
+    babl              LGPL-3.0-or-later (modified)
     cairo             LGPL-2.1-only OR MPL-1.1
     cairo-sjlj        LGPL-2.1-only OR MPL-1.1
     cairomm           LGPL-2.0-or-later
@@ -77,8 +83,8 @@ it stops that recipe.
     gdk-pixbuf        LGPL-2.1-or-later
     gdk-pixbuf-sjlj   LGPL-2.1-or-later
     glib              LGPL-2.1-or-later
-    glibmm            LGPL-2.1-or-later
     glib-native       LGPL-2.1-or-later; zlib Zlib; PCRE2 BSD-3-Clause; libffi MIT: used only while building, not in the image
+    glibmm            LGPL-2.1-or-later
     gmp               LGPL-3.0-or-later OR GPL-2.0-or-later
     gnuplot           gnuplot (its own licence; modified)
     gnutls            LGPL-2.1-or-later
@@ -90,10 +96,12 @@ it stops that recipe.
     gtksourceview     LGPL-2.1-or-later
     harfbuzz          MIT
     hunspell          MPL-1.1 OR GPL-2.0-or-later OR LGPL-2.1-or-later
+    json-glib         LGPL-2.1-or-later
     libass            ISC
     libepoxy          MIT
     libgsf            LGPL-2.1-only
     libplacebo        LGPL-2.1-or-later; Jinja2 and MarkupSafe BSD-3-Clause, used only while building
+    librsvg           LGPL-2.0-or-later (modified); libcroco LGPL-2.1-only (its global names renamed)
     libtasn1          LGPL-2.1-or-later
     mpv               LGPL-2.1-or-later
     mt32emu           LGPL-2.1-or-later

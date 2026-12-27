@@ -12,6 +12,7 @@
     "dictionaries",
     "libgsf",
     "gtksourceview",
+    "gtkmm",
     "gnuplot",
     "graphviz",
     "calc",

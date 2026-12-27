@@ -45,10 +45,11 @@ ports/gnuplot/ossys.patch
     that licence asks); its text, the release's Copyright file, is
     LICENSES/gnuplot-Copyright.txt.
 ports/fluidsynth, ports/calc, ports/enchant, ports/gspell, ports/gdk-pixbuf,
-ports/gtksourceview, ports/pango, ports/libplacebo
+ports/gtksourceview, ports/pango, ports/libplacebo, ports/glibmm, ports/gtkmm
     Edits made in place by build.sh: FluidSynth, Enchant, gspell,
     gdk-pixbuf, GtkSourceView and Pango LGPL-2.1-or-later, calc
-    LGPL-2.1-only, libplacebo LGPL-2.1-or-later.
+    LGPL-2.1-only, libplacebo LGPL-2.1-or-later, glibmm, pangomm, atkmm and
+    gtkmm (their build descriptions only) LGPL-2.1-or-later.
 
 Everything else here is OSSys's own, under LGPL-2.1-or-later, among them gtk3's meson.sh, link.sh and
 runtime.sh, glib/ffi.c, gspell/names.c, gnuplot/nofork.c, fontconfig's
@@ -63,8 +64,10 @@ another's). The base's licences recipe reads this list into
 it stops that recipe.
 
     atk               LGPL-2.1-or-later
+    atkmm             LGPL-2.1-or-later
     cairo             LGPL-2.1-only OR MPL-1.1
     cairo-sjlj        LGPL-2.1-only OR MPL-1.1
+    cairomm           LGPL-2.0-or-later
     calc              LGPL-2.1-only
     dictionaries      MIT-like (SCOWL), parts public domain
     enchant           LGPL-2.1-or-later
@@ -74,6 +77,7 @@ it stops that recipe.
     gdk-pixbuf        LGPL-2.1-or-later
     gdk-pixbuf-sjlj   LGPL-2.1-or-later
     glib              LGPL-2.1-or-later
+    glibmm            LGPL-2.1-or-later
     glib-native       LGPL-2.1-or-later; zlib Zlib; PCRE2 BSD-3-Clause; libffi MIT: used only while building, not in the image
     gmp               LGPL-3.0-or-later OR GPL-2.0-or-later
     gnuplot           gnuplot (its own licence; modified)
@@ -82,6 +86,7 @@ it stops that recipe.
     gspell            LGPL-2.1-or-later
     gtk2              LGPL-2.1-or-later
     gtk3              LGPL-2.1-or-later; Adwaita icon theme CC-BY-SA-3.0 OR LGPL-3.0; DejaVu fonts Bitstream-Vera; Liberation, Carlito and Caladea fonts OFL-1.1
+    gtkmm             LGPL-2.1-or-later
     gtksourceview     LGPL-2.1-or-later
     harfbuzz          MIT
     hunspell          MPL-1.1 OR GPL-2.0-or-later OR LGPL-2.1-or-later
@@ -94,4 +99,6 @@ it stops that recipe.
     mt32emu           LGPL-2.1-or-later
     nettle            LGPL-3.0-or-later OR GPL-2.0-or-later
     pango             LGPL-2.1-or-later
+    pangomm           LGPL-2.1-or-later
     pcre2             BSD-3-Clause
+    sigcxx            LGPL-2.1-or-later

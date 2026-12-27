@@ -3,7 +3,8 @@
 The GTK stack and the other LGPL libraries and programs: a component of OSSys
 It holds GLib, Pango, cairo, HarfBuzz,
 fontconfig, FriBidi, ATK, gdk-pixbuf, libepoxy, PCRE2, GTK 3 and GTK 2
-(gtk3/build-all.sh builds the stack), GtkSourceView, libgsf, Hunspell,
+(gtk3/build-all.sh builds the stack), gtkmm 3 with libsigc++, glibmm, cairomm,
+pangomm and atkmm (the C++ bindings, for ossys-graphics's Inkscape), GtkSourceView, libgsf, Hunspell,
 Enchant, gspell and the dictionaries, gnuplot, Graphviz, calc, mpv with
 libplacebo and libass (/apps/!Player), FluidSynth, and GMP, Nettle, libtasn1
 and GnuTLS. Some of these are under other permissive or weak-copyleft terms

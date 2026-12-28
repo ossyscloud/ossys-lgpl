@@ -14,6 +14,7 @@ function files(): Record<string, URL> {
   f["usr/bin/ffmpeg"] = new URL("usr/bin/ffmpeg", out);
   f["usr/bin/mpv"] = new URL("usr/bin/mpv", out);
   f["etc/player.conf"] = new URL("../apps/!Player/mpv.conf", import.meta.url);
+  f["tmp/h264.mp4"] = new URL("media/h264.mp4", import.meta.url);
   return f;
 }
 
@@ -75,7 +76,11 @@ describe.skipIf(!ready)("mpv", () => {
       // (The GPU output where there is no WebGL 2, as here: the next output of the list is taken.)
       "cat > v.lua <<'EOF'\nmp.register_event('playback-restart', function() print('vo ' .. mp.get_property('current-vo')); mp.command('quit') end)\nEOF",
       `${mpv} --terminal --msg-level=all=no,v=info --vo=gpu,null --gpu-context=sdl --ao=null --script=v.lua clip.mp4; echo "gpu $?"`,
+      // (The browser's own decoder asked for where there is none, as here: the player starts itself again with
+      // OSSYS_WEBCODECS=1, is told there is no such thing, and libavcodec decodes as ever. ADR 0158.)
+      `${mpv} --terminal --msg-level=all=no,ffmpeg=v --ossys-webcodecs=yes --ao=null --vo=image --vo-image-outdir=h --frames=30 h264.mp4 2>&1 | grep -c "ossys:"; echo "asked $(ls h | wc -l)"`,
     ].join("\n"));
+    expect(shown).toMatch(/^0\nasked 30$/m);
     expect(shown).toMatch(/\[v\] vo null$/m);
     expect(shown).toContain("gpu 0");
     expect(shown.match(/geometry.*$/gm)!.map((l) => l.trim())).toEqual(["geometry", "geometry 480x120"]);

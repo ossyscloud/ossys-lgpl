@@ -34,6 +34,12 @@ stage for them.
 `bundles` names the image's directories whose small files are fetched
 together.
 
+mpv's recipe (`ports/mpv`) also compiles in two files of the base's, `toolchains/ports/common/vdec_lavc.c`
+and `.h` (BSD-3-Clause): the browser's own video decoder (WebCodecs) in place
+of libavcodec's, which then stands by and takes over if the browser's fails.
+It is off unless asked for (`ossys-webcodecs=yes` in `~/.config/mpv/mpv.conf`, or `OSSYS_WEBCODECS=1` in the environment Player is started with),
+and FFmpeg itself is not changed.
+
 ## Tests
 
 Its own tests are in `tests/`: Vitest files (`*.test.ts`, the whole stack in
@@ -49,7 +55,7 @@ and `pnpm check:full` always, in both browsers. The base's own tests do not
 assume this component. The recipes' own tests (`ports/<name>/test/run.ts`) are
 run by hand with node, as each says. `component.json`'s `tests` lists them all.
 
-Here: `tests/gtk.spec.ts` (GTK's window, menus and print dialog), `tests/x.spec.ts` (gnuplot's plot window, GTK's menus and cursors under X), `tests/player.spec.ts` (Player); `tests/mpv.test.ts`, `tests/media.test.ts` (FluidSynth), `tests/tools.test.ts` (calc, gnuplot, Graphviz), `tests/checkpoint.test.ts` (gnuplot and calc frozen and thawed); `ports/glib/test/run.ts`, `ports/gtk3/test/run.ts`, `ports/enchant/test/run.ts`.
+Here: `tests/gtk.spec.ts` (GTK's window, menus and print dialog), `tests/x.spec.ts` (gnuplot's plot window, GTK's menus and cursors under X), `tests/player.spec.ts` (Player, and mpv decoding by the browser's own decoder: its clip is `tests/media/h264.mp4`, whose README says how it was made); `tests/mpv.test.ts`, `tests/media.test.ts` (FluidSynth), `tests/tools.test.ts` (calc, gnuplot, Graphviz), `tests/checkpoint.test.ts` (gnuplot and calc frozen and thawed); `ports/glib/test/run.ts`, `ports/gtk3/test/run.ts`, `ports/enchant/test/run.ts`.
 
 ## Corresponding source
 

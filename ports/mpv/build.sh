@@ -26,6 +26,11 @@
 # (ossys-cc -ossys-sjlj, with Lua and FreeType from .cache/ports/dev-threads-sjlj), so there is no Asyncify:
 # mpv's one fork, which starts subprocesses (the `run` and `subprocess` commands, ytdl), is replaced by
 # posix_spawnp (patches/subprocess-spawn.patch), and the link would be refused if a fork were left.
+#
+# The browser's own video decoder (WebCodecs; ADR 0158), off unless asked for: patches/webcodecs.patch has vd_lavc
+# give its packets to the base's toolchains/ports/common/vdec_lavc.c (BSD-3-Clause, compiled in here), which sends
+# them to the browser's decoder through ossys/vdec.h when the player was started with OSSYS_WEBCODECS=1, or with
+# --ossys-webcodecs=yes in an mpv.conf (it then starts itself again with the variable set). FFmpeg is not changed.
 source "${OSSYS_ROOT:?the base checkout: pnpm ports sets it}/toolchains/ports/lib.sh"
 source "$(port gtk3)/meson.sh"
 here="$(port mpv)"
@@ -33,7 +38,8 @@ version=0.42.0
 for d in gles ffmpeg lua libass libplacebo; do "$(port "$d")/build.sh"; done
 # (OSSys's defaults, /etc/mpv/mpv.conf: put in place whether or not mpv is built again.)
 install -D -m 644 "$here/mpv.conf" "$out/etc/mpv/mpv.conf"
-m_up_to_date mpv ffmpeg lua libass libplacebo sjlj-libs sdl2 gles "$here"/patches/*.patch && [ -x "$out/usr/bin/mpv" ] && exit 0
+vdec="$repo/toolchains/ports/common"
+m_up_to_date mpv ffmpeg lua libass libplacebo sjlj-libs sdl2 gles "$here"/patches/*.patch "$vdec/vdec_lavc.c" "$vdec/vdec_lavc.h" "$repo/packages/c/include/ossys/vdec.h" && [ -x "$out/usr/bin/mpv" ] && exit 0
 
 # --- FFmpeg's libraries, from the FFmpeg recipe's tree (built by it, installed here). ---
 ff="$ports/ffmpeg-9.1" ffstage="$ports/mpv-ffmpeg"
@@ -73,9 +79,11 @@ sed -e "s|^c = .*|c = '$ports/mpv-cc'|" -e "s|^cpp = .*|cpp = '$ports/mpv-c++'|"
 # --- mpv. ---
 src="$(fetch https://github.com/mpv-player/mpv/archive/v$version/mpv-$version.tar.gz bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd)"
 m_patch "$src" "$here"/patches/*.patch
+cp "$vdec/vdec_lavc.c" "$vdec/vdec_lavc.h" "$src/video/decode/"
 cd "$src"
 OSSYS_CC_NOPOLL=1 quietly setup.log env -u CC -u AR -u RANLIB -u STRIP -u PKG_CONFIG "$meson" setup _ossys \
   --cross-file "$mcross" --prefix=/usr --buildtype=release -Doptimization=2 -Dwrap_mode=nofallback \
+  -Dc_args="['-I$repo/packages/c/include']" \
   -Dc_link_args="['-lc++', '-lc++abi', '-Wl,-u,eglGetDisplay', '-lGLESv2', '-lEGL', '-Wl,--strip-all']" \
   -Dgpl=false -Dcplayer=true -Dlibmpv=false -Dbuild-date=false -Dtests=false -Dfuzzers=false -Dmanpage-build=disabled \
   -Dlua=lua5.2 -Djavascript=disabled -Dsdl2-video=enabled -Dsdl2-audio=enabled -Dsdl2-gamepad=disabled \
@@ -99,17 +107,19 @@ install -D -m 755 "$bin" "$out/usr/bin/mpv"
 doc="$out/usr/share/doc/mpv"
 rm -rf "$doc" && mkdir -p "$doc/ossys"
 install -m 644 -t "$doc" LICENSE.LGPL Copyright
-install -m 644 -t "$doc/ossys" "$here"/patches/*.patch
+install -m 644 -t "$doc/ossys" "$here"/patches/*.patch "$vdec/vdec_lavc.c" "$vdec/vdec_lavc.h"
 install -m 644 "$ff/COPYING.LGPLv2.1" "$doc/LICENSE.FFmpeg"
 install -m 644 "$ports/libplacebo-v7.387.0/LICENSE" "$doc/LICENSE.libplacebo"
 install -m 644 "$ports/libass-0.17.5/COPYING" "$doc/LICENSE.libass"
 sed -n '/^\* Copyright (C) 1994-2015 Lua.org/,/^\*\//p' "$ports/lua-5.2.4/src/lua.h" > "$doc/LICENSE.Lua"
 cat > "$doc/SOURCE" <<EOT
 mpv $version: https://github.com/mpv-player/mpv/archive/v$version/mpv-$version.tar.gz
-(sha256 bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd), with three changes of OSSys's,
+(sha256 bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd), with four changes of OSSys's,
 ossys/subprocess-spawn.patch (subprocesses started by posix_spawnp, as there is no fork),
-ossys/sdl-drop-files.patch (files dropped on the sdl output's window are played) and
-ossys/sdl-gl-context.patch (an OpenGL ES context made by SDL for the gpu output, --gpu-context=sdl), built by
+ossys/sdl-drop-files.patch (files dropped on the sdl output's window are played),
+ossys/sdl-gl-context.patch (an OpenGL ES context made by SDL for the gpu output, --gpu-context=sdl) and
+ossys/webcodecs.patch (the browser's own video decoder where asked for, --ossys-webcodecs=yes, through
+ossys/vdec_lavc.c and .h, OSSys's own files under BSD-3-Clause, compiled in), built by
 components/ossys-lgpl/ports/mpv/build.sh in OSSys's repository, configured with -Dgpl=false: the whole is
 LGPL-2.1-or-later (LICENSE.LGPL, Copyright).
 Linked with, unmodified:

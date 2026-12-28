@@ -76,7 +76,9 @@ chmod +x "$pc"
 # ---- Graphviz.
 src="$(fetch "$url" "$sha")"
 cd "$src"
-ld="-pthread -L$ports/cairo-sjlj/lib -L$sj/lib -L$dev/lib $build/nofork.o -Wl,--strip-all"
+# (Its own Expat's directory first: dev-threads has had another Expat, older, since 27 Dec 2026, which the linker
+# otherwise finds before the one the headers here are of.)
+ld="-pthread -L$build/expat/lib -L$ports/cairo-sjlj/lib -L$sj/lib -L$dev/lib $build/nofork.o -Wl,--strip-all"
 quietly configure.log ./configure "${host_args[@]}" --prefix=/usr --enable-static --disable-shared --disable-ltdl \
   CC="$CC -pthread" CXX="$repo/toolchains/musl/ossys-c++ -pthread -fexceptions" CFLAGS="-O2" CXXFLAGS="-O2" \
   CPPFLAGS="-I$dev/include" LDFLAGS="$ld" PKG_CONFIG="$pc" \

@@ -1,0 +1,421 @@
+OSSys: video shown by the browser under the window (ADR 0159), where the browser decodes it (webcodecs.patch). A picture
+the renderer has nothing to do to but scale is left in the browser by vdec_lavc.c, and shown in a layer behind the
+window by its ticket (video/out/gpu/ossys_layer.c and .h, BSD-3-Clause, OSSys's own files); the renderer leaves the
+rectangle clear and draws the OSD and subtitles over it, or, while those do not change, nothing at all. Otherwise (a
+screenshot, a filter, an equalizer, a rotation, high-range colours, the layer failing) the pixels are copied then, where
+they are read, and the frame is drawn as before. With OSSYS_WEBCODECS unset none of it is reached.
+
+--- a/meson.build
++++ b/meson.build
+@@ -223,6 +223,7 @@
+     'video/csputils.c',
+     'video/decode/vd_lavc.c',
+     'video/decode/vdec_lavc.c',
++    'video/out/gpu/ossys_layer.c',
+     'video/filter/refqueue.c',
+     'video/filter/vf_format.c',
+     'video/filter/vf_sub.c',
+--- a/video/mp_image.c
++++ b/video/mp_image.c
+@@ -37,6 +37,7 @@
+ #include "common/common.h"
+ #include "fmt-conversion.h"
+ #include "hwdec.h"
++#include "decode/vdec_lavc.h"
+ #include "mp_image.h"
+ #include "osdep/threads.h"
+ #include "sws_utils.h"
+@@ -515,6 +516,7 @@
+     mp_assert(dst->imgfmt == src->imgfmt);
+     mp_assert(dst->w == src->w && dst->h == src->h);
+     mp_assert(mp_image_is_writeable(dst));
++    ossys_vdec_lavc_pixels(src->planes[0]);
+     for (int n = 0; n < dst->num_planes; n++) {
+         int line_bytes = (mp_image_plane_w(dst, n) * dst->fmt.bpp[n] + 7) / 8;
+         int plane_h = mp_image_plane_h(dst, n);
+@@ -1249,6 +1251,7 @@
+ // Convert the mp_image reference to a AVFrame reference.
+ struct AVFrame *mp_image_to_av_frame(struct mp_image *src)
+ {
++    ossys_vdec_lavc_pixels(src->planes[0]);
+     struct mp_image *new_ref = mp_image_new_ref(src);
+     AVFrame *dst = av_frame_alloc();
+     if (!dst || !new_ref) {
+--- a/video/out/gpu/osd.c
++++ b/video/out/gpu/osd.c
+@@ -323,6 +323,27 @@
+     ctx->stereo_mode = stereo_mode;
+ }
+ 
++uint64_t mpgl_osd_signature(struct mpgl_osd *ctx)
++{
++    uint64_t h = 14695981039346656037u;
++#define MIX(v) (h = (h ^ (uint32_t)(v)) * 1099511628211u)
++    MIX(ctx->osd_res.w); MIX(ctx->osd_res.h);
++    for (int n = 0; n < MAX_OSD_PARTS; n++) {
++        struct mpgl_osd_part *p = ctx->parts[n];
++        if (!p->num_subparts)
++            continue;
++        MIX(n + 1); MIX(p->change_id); MIX(p->num_subparts);
++        for (int i = 0; i < p->num_subparts; i++) {
++            struct sub_bitmap *b = &p->subparts[i];
++            MIX(b->x); MIX(b->y); MIX(b->w); MIX(b->h); MIX(b->dw); MIX(b->dh); MIX(b->src_x); MIX(b->src_y);
++            if (p->format == SUBBITMAP_LIBASS)
++                MIX(b->libass.color);
++        }
++    }
++#undef MIX
++    return h;
++}
++
+ // See osd_resize() for remarks. This function is an optional optimization too.
+ void mpgl_osd_resize(struct mpgl_osd *ctx, struct mp_osd_res res, int stereo_mode)
+ {
+--- a/video/out/gpu/osd.h
++++ b/video/out/gpu/osd.h
+@@ -14,6 +14,8 @@
+ 
+ void mpgl_osd_generate(struct mpgl_osd *ctx, struct mp_osd_res res, double pts,
+                        int stereo_mode, int draw_flags);
++// OSSys: a number for all that mpgl_osd_generate has just made ready to draw: the same only if that is.
++uint64_t mpgl_osd_signature(struct mpgl_osd *ctx);
+ void mpgl_osd_resize(struct mpgl_osd *ctx, struct mp_osd_res res, int stereo_mode);
+ bool mpgl_osd_draw_prepare(struct mpgl_osd *ctx, int index,
+                            struct gl_shader_cache *sc);
+--- a/video/out/gpu/ossys_layer.c
++++ b/video/out/gpu/ossys_layer.c
+@@ -0,0 +1,133 @@
++// Decoded pictures shown by the browser, under the player's window, with no copy through its memory (OSSys, ADR 0159).
++// OSSys's own file, BSD-3-Clause.
++//
++// The browser's decoder (vdec_lavc.c) can leave its pictures where they are. A layer (ossys/vdec.h) stands behind the
++// window, and the renderer leaves the video's rectangle of its frame clear, with the OSD and subtitles drawn over it as
++// always: so a picture is a rectangle and a ticket, shown at the time the frame would have been swapped in, and while
++// the OSD does not change the window's own frame is not drawn again at all. Whenever the renderer has something to do
++// to the picture itself it draws the frame as it always did, and the picture's pixels are copied then.
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++#include <ossys/vdec.h>
++
++#include "ossys_layer.h"
++
++static struct {
++    int layer;
++    bool failed;
++    long count;         // pictures shown
++    bool shown;         // the layer is shown
++    int drawn;          // swaps since a picture was last shown in it
++    bool pending, same;
++    struct ossys_vdec_held held;
++    struct mp_rect src, dst;
++    uint64_t osd;       // what is over the picture in the window's frame
++    bool osd_valid;
++} st;
++
++static void place(bool shown)
++{
++    struct ossys_vdec_rect at = {st.dst.x0, st.dst.y0, mp_rect_w(st.dst), mp_rect_h(st.dst)};
++    ossys_vdec_place(st.layer, &at, shown);
++    st.shown = shown;
++}
++
++static void give_up(void)
++{
++    ossys_vdec_lavc_direct(0);
++    if (st.layer > 0)
++        ossys_vdec_layer_close(st.layer);
++    st.layer = 0;
++    st.failed = true;
++    st.shown = st.osd_valid = false;
++}
++
++bool ossys_layer_can(const void *data, struct ossys_vdec_held *held)
++{
++    if (st.failed || (!st.layer && !ossys_vdec_lavc_open_count()))
++        return false;
++    // (OSSYS_WEBCODECS_DIRECT=0: pictures copied always, to compare; video-bench does.)
++    const char *direct = getenv("OSSYS_WEBCODECS_DIRECT");
++    if (direct && !strcmp(direct, "0")) {
++        st.failed = true;
++        return false;
++    }
++    if (!st.layer) {
++        st.layer = ossys_vdec_layer();
++        if (st.layer < 0) {
++            st.layer = 0;
++            st.failed = errno != EBADF; // (EBADF: no window yet)
++            return false;
++        }
++    }
++    int ready = ossys_vdec_layer_ready(st.layer);
++    if (ready < 0) {
++        give_up();
++        return false;
++    }
++    if (!ready) {
++        place(false); // (it follows the window's surface, which may be made again meanwhile)
++        return false;
++    }
++    ossys_vdec_lavc_direct(1);
++    return ossys_vdec_lavc_held(data, held);
++}
++
++bool ossys_layer_show(const struct ossys_vdec_held *held, struct mp_rect src, struct mp_rect dst, uint64_t osd)
++{
++    st.same = st.osd_valid && osd == st.osd;
++    st.held = *held;
++    st.src = src;
++    st.dst = dst;
++    st.osd = osd;
++    st.osd_valid = false; // (until it is swapped in)
++    st.pending = true;
++    return st.same;
++}
++
++void ossys_layer_not(bool why)
++{
++    st.pending = false;
++    st.osd_valid = false;
++    if (why && st.layer)
++        ossys_vdec_lavc_direct(0);
++}
++
++int ossys_layer_swap(void)
++{
++    if (!st.pending) {
++        // (The layer goes a frame later than the window's own is whole again, so that nothing shows through between.)
++        if (st.shown && ++st.drawn > 2)
++            place(false);
++        return OSSYS_SWAP;
++    }
++    st.pending = false;
++    st.drawn = 0;
++    place(true);
++    // Drawn at the size it has on the screen, or its own if that is less: the page scales the rest.
++    int w = MPMIN(mp_rect_w(st.dst), mp_rect_w(st.src)), h = MPMIN(mp_rect_h(st.dst), mp_rect_h(st.src));
++    struct ossys_vdec_rect from = {st.src.x0, st.src.y0, mp_rect_w(st.src), mp_rect_h(st.src)};
++    if (ossys_vdec_show(st.layer, st.held.ticket, &from, w, h) < 0) {
++        give_up();
++        return OSSYS_SWAP_REDRAW;
++    }
++    st.osd_valid = true;
++    st.count++;
++    return st.same ? OSSYS_SWAP_NOTHING : OSSYS_SWAP;
++}
++
++void ossys_layer_exposed(void)
++{
++    st.osd_valid = st.same = false;
++}
++
++long ossys_layer_uninit(void)
++{
++    long count = st.count;
++    ossys_vdec_lavc_direct(0);
++    if (st.layer > 0)
++        ossys_vdec_layer_close(st.layer);
++    memset(&st, 0, sizeof(st));
++    return count;
++}
+--- a/video/out/gpu/ossys_layer.h
++++ b/video/out/gpu/ossys_layer.h
+@@ -0,0 +1,25 @@
++// OSSys's own file, BSD-3-Clause: ossys_layer.c says what it is.
++#pragma once
++#include <stdbool.h>
++#include <stdint.h>
++#include "common/common.h"
++#include "video/decode/vdec_lavc.h"
++
++// Called on the video output's own thread, whose OpenGL ES window the layer stands behind.
++
++// Whether the frame at `data` can be shown by the browser as it is (and `*held` is it). Asking is what makes the
++// layer, and what has the decoder leave its pictures in the browser once the layer is there.
++bool ossys_layer_can(const void *data, struct ossys_vdec_held *held);
++// The next swap shows that picture's `src` part at `dst` of the window. `osd` stands for all that is drawn over it:
++// true if the window has that already, and nothing need be drawn.
++bool ossys_layer_show(const struct ossys_vdec_held *held, struct mp_rect src, struct mp_rect dst, uint64_t osd);
++// The next swap shows a frame drawn whole by OpenGL ES; `why` is for the caller's settings: pictures are to come copied.
++void ossys_layer_not(bool why);
++enum { OSSYS_SWAP, OSSYS_SWAP_NOTHING, OSSYS_SWAP_REDRAW };
++// At the time to show the frame: OSSYS_SWAP_NOTHING if the window's own frame stands as it is; OSSYS_SWAP_REDRAW if the
++// picture could not be shown after all, and the frame is to be drawn again.
++int ossys_layer_swap(void);
++// The window may have lost its frame.
++void ossys_layer_exposed(void);
++// Lets go of it all, and says how many pictures were shown.
++long ossys_layer_uninit(void);
+--- a/video/out/gpu/video.c
++++ b/video/out/gpu/video.c
+@@ -35,6 +35,7 @@
+ #include "utils.h"
+ #include "hwdec.h"
+ #include "osd.h"
++#include "ossys_layer.h"
+ #include "ra.h"
+ #include "stream/stream.h"
+ #include "video_shaders.h"
+@@ -3546,11 +3547,63 @@
+     p->frames_drawn += 1;
+ }
+ 
++// OSSys: the frame left to the browser to show, under the window (ossys_layer.c): only where nothing is to be done to its
++// picture but scale it. 0 if it is to be drawn as ever, 1 if only what is over it is, 2 if the window has that already.
++static int pass_ossys_layer(struct gl_video *p, struct vo_frame *frame, const struct ra_fbo *fbo, int flags)
++{
++    struct mp_image_params *q = &p->image_params;
++    struct ossys_vdec_held held;
++    if (!fbo->flip) // (a screenshot, not the window)
++        return 0;
++    if (!frame->current) {
++        ossys_layer_not(false);
++        return 0;
++    }
++    struct mp_csp_params eq = MP_CSP_PARAMS_DEFAULTS;
++    mp_csp_equalizer_state_get(p->video_eq, &eq);
++    bool plain = p->dumb_mode && !p->hwdec_active && !p->has_alpha && !q->rotate && !q->vflip && !q->stereo3d &&
++                 !frame->display_synced && !p->use_lut_3d && !p->opts.gamma_auto && p->opts.gamma == 1.0f &&
++                 p->opts.target_prim == PL_COLOR_PRIM_UNKNOWN && p->opts.target_trc == PL_COLOR_TRC_UNKNOWN &&
++                 !p->opts.target_peak && eq.brightness == 0 && eq.contrast == 1 && eq.hue == 0 &&
++                 eq.saturation == 1 && eq.gamma == 1 && eq.levels_out != PL_COLOR_LEVELS_LIMITED &&
++                 !pl_color_space_is_hdr(&q->color) &&
++                 mp_rect_w(p->dst_rect) > 0 && mp_rect_h(p->dst_rect) > 0;
++    if (!plain || !ossys_layer_can(frame->current->planes[0], &held)) {
++        ossys_layer_not(!plain);
++        return 0;
++    }
++    // The browser is to read its colours as the renderer would (one that has made it RGB already has read them).
++    bool sd = held.matrix == 5 || held.matrix == 6;
++    if (q->repr.sys != PL_COLOR_SYSTEM_RGB &&
++        ((held.matrix != 1 && !sd) || q->repr.sys != (sd ? PL_COLOR_SYSTEM_BT_601 : PL_COLOR_SYSTEM_BT_709) ||
++         (held.range == 2) != (q->repr.levels == PL_COLOR_LEVELS_FULL)))
++    {
++        MP_VERBOSE(p, "ossys: colours the browser reads otherwise (matrix %d, range %d): copied\n", held.matrix, held.range);
++        ossys_layer_not(true);
++        return 0;
++    }
++    p->osd_pts = frame->current->pts;
++    uint64_t osd = 0;
++    if (p->osd) {
++        mpgl_osd_generate(p->osd, p->osd_rect, p->osd_pts, q->stereo3d, 0);
++        osd = mpgl_osd_signature(p->osd);
++    }
++    struct m_color c = p->clear_color;
++    osd = osd * 31 + (c.r << 24 | c.g << 16 | c.b << 8 | c.a);
++    osd = ((osd * 31 + p->dst_rect.x0) * 31 + p->dst_rect.y0) * 31 + p->dst_rect.x1;
++    osd = ((osd * 31 + p->dst_rect.y1) * 31 + fbo->tex->params.w) * 31 + fbo->tex->params.h;
++    return ossys_layer_show(&held, p->src_rect, p->dst_rect, osd) ? 2 : 1;
++}
++
+ void gl_video_render_frame(struct gl_video *p, struct vo_frame *frame,
+                            const struct ra_fbo *fbo, int flags)
+ {
+     gl_video_update_options(p);
+ 
++    int layer = pass_ossys_layer(p, frame, fbo, flags);
++    if (layer == 2)
++        return;
++
+     struct mp_rect target_rc = {0, 0, fbo->tex->params.w, fbo->tex->params.h};
+ 
+     p->broken_frame = false;
+@@ -3564,6 +3617,14 @@
+     clear_color[2] *= clear_color[3];
+     p->ra->fns->clear(p->ra, fbo->tex, clear_color, &target_rc);
+ 
++    if (layer) {
++        // (The framebuffer's rows are from the bottom.)
++        struct mp_rect hole = {p->dst_rect.x0, target_rc.y1 - p->dst_rect.y1,
++                               p->dst_rect.x1, target_rc.y1 - p->dst_rect.y0};
++        p->ra->fns->clear(p->ra, fbo->tex, (float[4]){0, 0, 0, 0}, &hole);
++        has_frame = false;
++    }
++
+     if (p->hwdec_overlay) {
+         if (has_frame) {
+             float *color = p->hwdec_overlay->overlay_colorkey;
+@@ -3901,6 +3962,7 @@
+     mp_assert(mpi->num_planes == p->plane_count);
+ 
+     timer_pool_start(p->upload_timer);
++    ossys_vdec_lavc_pixels(mpi->planes[0]);
+ 
+     if (mpi->params.vflip)
+         mp_image_vflip(mpi);
+--- a/video/out/opengl/context_sdl.c
++++ b/video/out/opengl/context_sdl.c
+@@ -32,6 +32,7 @@
+ #include "video/out/win_state.h"
+ #include "common/common.h"
+ #include "context.h"
++#include "video/out/gpu/ossys_layer.h"
+ 
+ static const struct { SDL_Keycode sdl; int mpv; } keys[] = {
+     {SDLK_RETURN, MP_KEY_ENTER}, {SDLK_ESCAPE, MP_KEY_ESC}, {SDLK_BACKSPACE, MP_KEY_BACKSPACE},
+@@ -77,18 +78,26 @@
+ static void sdl_swap_buffers(struct ra_ctx *ctx)
+ {
+     struct priv *p = ctx->priv;
+     p->shown = mp_time_ns();
+-    SDL_GL_SwapWindow(p->window);
++    int r = ossys_layer_swap();
++    if (r == OSSYS_SWAP_REDRAW)
++        ctx->vo->want_redraw = true;
++    if (r != OSSYS_SWAP_NOTHING)
++        SDL_GL_SwapWindow(p->window);
+     // (The drawing buffer takes the window's new size at a swap: drawn again at it, also when paused.)
+     if (p->settle > 0) {
+         p->settle--;
++        ossys_layer_exposed();
+         ctx->vo->want_redraw = true;
+     }
+ }
+ 
+ static void sdl_uninit(struct ra_ctx *ctx)
+ {
+     struct priv *p = ctx->priv;
++    long direct = ossys_layer_uninit();
++    if (direct)
++        MP_VERBOSE(ctx, "ossys: %ld pictures shown by the browser\n", direct);
+     ra_gl_ctx_uninit(ctx);
+     if (p->context)
+         SDL_GL_DeleteContext(p->context);
+@@ -109,7 +118,10 @@
+     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+-    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, ctx->opts.want_alpha ? 8 : 0);
++    // (Where the browser may decode, video may be shown under the window, through clear pixels: ossys_layer.c.)
++    const char *webcodecs = getenv("OSSYS_WEBCODECS");
++    bool layer = webcodecs && (!strcmp(webcodecs, "1") || !strcmp(webcodecs, "auto"));
++    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, ctx->opts.want_alpha || layer ? 8 : 0);
+ 
+     p->window = SDL_CreateWindow("mpv", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, 640, 480,
+                                  SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | SDL_WINDOW_ALLOW_HIGHDPI);
+@@ -256,6 +268,7 @@
+         case SDL_WINDOWEVENT:
+             switch (ev.window.event) {
+             case SDL_WINDOWEVENT_EXPOSED:
++                ossys_layer_exposed();
+                 vo->want_redraw = true;
+                 break;
+             case SDL_WINDOWEVENT_SIZE_CHANGED:
+--- a/video/sws_utils.c
++++ b/video/sws_utils.c
+@@ -35,6 +35,7 @@
+ #include "video/img_format.h"
+ #include "fmt-conversion.h"
+ #include "csputils.h"
++#include "decode/vdec_lavc.h"
+ #include "common/msg.h"
+ #include "osdep/endian.h"
+ 
+@@ -381,6 +382,7 @@
+ int mp_sws_scale(struct mp_sws_context *ctx, struct mp_image *dst,
+                  struct mp_image *src)
+ {
++    ossys_vdec_lavc_pixels(src->planes[0]);
+     ctx->src = src->params;
+     ctx->dst = dst->params;
+ 

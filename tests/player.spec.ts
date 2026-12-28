@@ -64,8 +64,8 @@ test("a video double-clicked plays in Player (mpv); a sound dropped on it plays 
 // are 19 or more apart, so one shown twice or left out is seen. And played at its own speed the clip takes its 3 s.
 const TOLERANCE = 12;
 const LOOKED_AT = [5, 14, 15, 17, 30];
-async function clip(page: Page): Promise<Locator> {
-  await page.addInitScript(() => { localStorage.setItem("ossys-options", JSON.stringify([["network.mode", "Browser only"]])); });
+async function clip(page: Page, options: [string, string][] = []): Promise<Locator> {
+  await page.addInitScript((more) => { localStorage.setItem("ossys-options", JSON.stringify([["network.mode", "Browser only"], ...more])); }, options);
   await page.context().route("**/player-clip/h264.mp4", (route) => route.fulfill({ body: readFileSync(new URL("media/h264.mp4", import.meta.url)), contentType: "application/octet-stream" }));
   await boot(page);
   const term = await openTerminal(page);
@@ -109,4 +109,142 @@ test("when the browser's decoder fails in the middle of a clip, libavcodec's tak
   expect(fell.said).toMatch(/the browser's decoder failed after \d+ pictures \(made to fail, for a test\): libavcodec decodes from here$/m);
   expect(fell.said).toMatch(/^pictures 30$/m);
   expect(apart(fell.means, ours.means)).toBeLessThanOrEqual(TOLERANCE);
+});
+
+// Direct presentation (ADR 0159, ports/mpv/patches/webvideo-layer.patch): the clip played to its last picture, where the player
+// stays, by libavcodec, then by the browser's decoder, whose pictures are then shown by the browser in a layer under the window:
+// the same on the screen; the window's own canvas clear over the video, and what mpv draws (its clock, at the top left) in it.
+// A screenshot, which wants the picture's pixels, has them. Iconised and restored, and resized, it is right again; a layer
+// placed out of bounds is cut off at the window. Killed, the player leaves nothing of the layer. With a filter that
+// draws on the pictures, and with no canvas to be had (the layer refused by the page), they are copied, and shown as ever.
+test("the browser shows the pictures it decoded, under the player's window; whatever wants their pixels has them", async ({ page }) => {
+  test.setTimeout(300_000);
+  const term = await clip(page);
+  const win = page.locator('.window[data-kind="canvas"]'), layer = win.locator("canvas.video-layer");
+  /** What the screen shows of the video, as 8 by 8 means, less the clock's row. */
+  const seen = async () => (await win.locator(".titlebar .title").click(), page.evaluate(async (png) => {
+    const c = new OffscreenCanvas(8, 8), x = c.getContext("2d")!;
+    x.imageSmoothingQuality = "high";
+    x.drawImage(await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))])), 0, 0, 8, 8);
+    return [...x.getImageData(0, 1, 8, 7).data].filter((_, i) => i % 4 !== 3);
+  }, (await win.locator("canvas").first().screenshot()).toString("base64")));
+  /** The canvas itself: whether it is clear in the middle, and how many pixels of the clock's corner are drawn. */
+  const own = () => win.locator("canvas").first().evaluate((c) => {
+    const x = (c as HTMLCanvasElement).getContext("2d")!, { width, height } = c as HTMLCanvasElement;
+    return { alpha: x.getImageData(width / 2, height / 2, 1, 1).data[3], clock: [...x.getImageData(0, 0, 160, 40).data].filter((v, i) => i % 4 === 3 && v > 200).length };
+  });
+  // (The Terminal is put out of the player's way, and has the keyboard again first: the player's window takes it when it opens.)
+  const at = (await term.locator(".titlebar .title").boundingBox())!;
+  await page.mouse.move(at.x + 40, at.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 640, at.y + 300, { steps: 5 });
+  await page.mouse.up();
+  const run = async (line: string) => { await term.locator(".titlebar .title").click({ position: { x: 5, y: 5 } }); return sh(page, term, line, 60_000); };
+  const shown = win.locator("canvas").first();
+  /** Plays the clip to its last picture, and gives what the screen then shows. */
+  const play = async (env: string, options = "") => {
+    await run(`(sleep 1; ${env} mpv --no-terminal --ao=null --keep-open=yes --osd-level=3 --osc=no --screenshot-template=/tmp/shot --log-file=/tmp/mpv.log ${options} /home/h264.mp4) &`);
+    await expect(win).toBeVisible({ timeout: 60_000 });
+    let last: number[] = [];
+    await expect.poll(async () => { const was = last; await page.waitForTimeout(700); last = await seen(); return was.length > 0 && apart([was], [last]) === 0; }, { timeout: 60_000 }).toBe(true);
+    return last;
+  };
+  const kill = async () => { await run("pkill -9 mpv; sleep 0.3"); await expect(win).toHaveCount(0); await expect(page.locator("canvas.video-layer")).toHaveCount(0); };
+
+  /** The player's own screenshot, asked for by its key. */
+  const screenshot = async () => {
+    await run("rm -f /tmp/shot.*");
+    await shown.click();
+    await page.keyboard.press("s");
+    await expect.poll(() => run("ls /tmp/shot.*"), { timeout: 20_000 }).toMatch(/shot\.\w+\n/);
+    return (await run("sleep 0.5; ffmpeg -loglevel error -i /tmp/shot.* -vf scale=8:8 -f rawvideo -pix_fmt rgb24 - | od -An -v -tu1")).trim().split(/\s+/).map(Number);
+  };
+
+  const ours = await play("OSSYS_WEBCODECS=0"), asked = await screenshot();
+  expect(asked.length).toBe(192);
+  expect(await layer.count()).toBe(0);
+  expect((await own()).alpha).toBe(255);
+  await kill();
+
+  const theirs = await play("OSSYS_WEBCODECS=1");
+  await expect(layer).toBeVisible();
+  expect(apart([theirs], [ours])).toBeLessThanOrEqual(TOLERANCE);
+  const { alpha, clock } = await own();
+  expect(alpha).toBe(0);
+  expect(clock).toBeGreaterThan(50);
+  const [a, b] = [(await shown.boundingBox())!, (await layer.boundingBox())!];
+  expect([b.x - a.x, b.y - a.y, b.width - a.width, b.height - a.height].every((d) => Math.abs(d) < 1.5)).toBe(true);
+  expect(apart([await screenshot()], [asked])).toBeLessThanOrEqual(TOLERANCE);
+  // Iconised and restored while it stands: the picture is there again. Made half as wide: it follows, in its own shape.
+  await win.locator(".titlebar .iconise").click();
+  await expect(win).toBeHidden();
+  await page.locator("#windows .iconised").dblclick();
+  await expect(layer).toBeVisible();
+  await expect.poll(async () => apart([await seen()], [theirs])).toBeLessThanOrEqual(1);
+  const grip = (await win.locator(".resize").boundingBox())!;
+  await page.mouse.move(grip.x + 5, grip.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 5 - a.width / 2, grip.y + 5, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => { const [w, l] = [(await shown.boundingBox())!, (await layer.boundingBox())!]; return w.width < a.width * 0.7 && Math.abs(l.width - w.width) < 1.5 && Math.abs(l.height - w.width * 0.75) < 1.5 && Math.abs(l.y + l.height / 2 - w.y - w.height / 2) < 1.5; }).toBe(true);
+  // A layer placed outside the window's content and far larger: cut off at the window's canvas, and nothing to scroll to.
+  expect(await page.evaluate(async (module) => {
+    const { VideoLayers } = await import(module) as { VideoLayers: new (canvas: HTMLCanvasElement, video: unknown) => { frame(token: number, hidden: boolean): void; dispose(): void } };
+    const buffer = new SharedArrayBuffer(4096), canvas = document.querySelector<HTMLCanvasElement>('.window[data-kind="canvas"] canvas')!, content = canvas.parentElement!;
+    // (A layer's words, packages/abi/src/video-layer.ts: used, its surface, x, y, width, height, shown, ready.)
+    new Int32Array(buffer).set([9, 5, -5000, -5000, 1_000_000, 1_000_000, 1, 1], 528);
+    const layers = new VideoLayers(canvas, { buffer, port: new MessageChannel().port1 });
+    layers.frame(5, false);
+    const box = content.querySelector(".video-layers:last-child")!, r = box.getBoundingClientRect(), c = canvas.getBoundingClientRect(), big = box.firstElementChild!.getBoundingClientRect();
+    const told = { big: big.width > 500_000 && big.x < c.x, cut: getComputedStyle(box).overflow === "clip" && [r.x - c.x, r.y - c.y, r.width - c.width, r.height - c.height].every((d) => Math.abs(d) < 1), scrolls: content.scrollWidth > content.clientWidth || content.scrollHeight > content.clientHeight };
+    layers.dispose();
+    return { ...told, left: content.querySelectorAll(".video-layers").length };
+  }, "/src/video-layer.ts")).toEqual({ big: true, cut: true, scrolls: false, left: 1 });
+  await kill();
+
+  // (hflip reads them: the picture is turned round, so what is right of the middle is what was left of it.)
+  const turned = await play("OSSYS_WEBCODECS=1", "--vf=hflip");
+  await expect(layer).toBeHidden();
+  const back = ours.map((_, i) => turned[(Math.floor(i / 24) * 8 + 7 - (Math.floor(i / 3) % 8)) * 3 + (i % 3)]!);
+  expect(apart([back], [ours])).toBeLessThanOrEqual(TOLERANCE * 2);
+  await kill();
+
+  await page.evaluate(() => { HTMLCanvasElement.prototype.transferControlToOffscreen = () => { throw new Error("refused, for a test"); }; });
+  const refused = await play("OSSYS_WEBCODECS=1");
+  expect((await own()).alpha).toBe(255);
+  expect(apart([refused], [ours])).toBeLessThanOrEqual(TOLERANCE);
+  expect(await run("grep -c 'browser decodes' /tmp/mpv.log")).toMatch(/^1$/m);
+  await kill();
+});
+
+// Configure's tick (`video.browser-decoder`, System; ADR 0159), here set as a session before this one left it: Player started
+// from the Filer decodes by the browser and shows its pictures directly, with nothing said to it; `ossys-webcodecs=no` in the
+// user's mpv.conf keeps it off. Unticked in Configure, programs started after that decode with FFmpeg.
+test("Configure's tick turns the browser's video decoder on for the Player, whose own setting wins", async ({ page }) => {
+  test.setTimeout(240_000);
+  let term = await clip(page, [["video.browser-decoder", "on"]]);
+  const said = async (env = "") => (await sh(page, term, `${env} mpv --no-terminal --ao=null --vo=null --frames=1 --log-file=/tmp/t.log /home/h264.mp4; grep -c 'browser decodes' /tmp/t.log`, 60_000)).trim();
+  expect(await said()).toBe("1");
+  expect(await said("OSSYS_WEBCODECS=0")).toBe("0");
+  await sh(page, term, "mkdir -p ~/.config/mpv; echo ossys-webcodecs=no > ~/.config/mpv/mpv.conf");
+  expect(await said()).toBe("0");
+  await sh(page, term, "rm ~/.config/mpv/mpv.conf");
+  await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
+  await item(viewer(page, "/home"), "h264.mp4").dblclick();
+  const player = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: "h264.mp4 - Player" }) });
+  await expect(player.locator("canvas.video-layer")).toBeVisible({ timeout: 60_000 });
+  await player.locator(".close").click();
+  await expect(player).toHaveCount(0);
+
+  await term.locator(".titlebar .title").click();
+  await sh(page, term, "/apps/!Configure/!Run System >/dev/null 2>&1 &");
+  const system = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "System configuration" }) });
+  await expect(system).toBeVisible({ timeout: 60_000 });
+  await system.getByText("Decode video with the browser's decoder (experimental)").click();
+  await system.locator('button[data-name="set"]').click();
+  // (A Terminal already open keeps the environment it was started with: a new one.)
+  const open = page.locator(".window .close");
+  await expect.poll(async () => { if (await open.count() > 0) await open.first().click({ timeout: 2000 }).catch(() => {}); return open.count(); }, { timeout: 30_000 }).toBe(0);
+  term = await openTerminal(page);
+  expect(await said()).toBe("0");
 });

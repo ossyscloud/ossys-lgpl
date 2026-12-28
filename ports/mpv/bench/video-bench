@@ -1,0 +1,60 @@
+#!/bin/bash
+# video-bench: plays a clip with mpv in its window in three ways, and says what each costs (ADR 0159). OSSys's own, BSD-3-Clause.
+#   FFmpeg:    decoded by FFmpeg, in the program
+#   copied:    decoded by the browser, each picture copied into the program, which draws it
+#   direct:    decoded by the browser, and shown by it under the program's window
+# Nothing is sent anywhere: all of it is this machine's, printed here and nowhere else.
+case "$1" in -h|--help)
+  echo "video-bench [clip] [seconds]"
+  echo "Plays the clip (a small one of its own if none is given; drag a film of yours into /home for a better test) for so many"
+  echo "seconds (20) with FFmpeg's decoder, then the browser's with its pictures copied, then shown directly; twice over."
+  exit ;;
+esac
+share=/usr/share/video-bench
+clip="${1:-$share/clip.mp4}" length="${2:-20}"
+[ -r "$clip" ] || { echo "video-bench: $clip: no such clip" >&2; exit 1; }
+log="$(mktemp /tmp/video-bench.XXXXXX)"
+trap 'rm -f "$log"' EXIT
+play="mpv --no-terminal --ao=null --osc=no --osd-level=0 --keep-open=no --log-file=$log"
+declare -A how=([FFmpeg]="OSSYS_WEBCODECS=0" [copied]="OSSYS_WEBCODECS=1 OSSYS_WEBCODECS_DIRECT=0" [direct]="OSSYS_WEBCODECS=1 OSSYS_WEBCODECS_DIRECT=1")
+said() { sed -n "s/.*video-bench: $1 //p" "$log" | tail -1; }
+
+echo "Clip: $clip. Leave the window in sight and the machine alone while it runs."
+env OSSYS_WEBCODECS=1 $play --frames=1 "$clip" < /dev/null
+if ! grep -q "ossys: the browser decodes this stream" "$log"; then
+  echo "This browser will not decode this clip (or has no WebCodecs): only FFmpeg can be measured."
+  ways="FFmpeg"
+else
+  ways="FFmpeg copied direct"
+  env OSSYS_WEBCODECS=1 OSSYS_WEBCODECS_HW=hardware $play --frames=1 "$clip" < /dev/null
+  if grep -q "ossys: the browser decodes this stream" "$log"; then
+    echo "Hardware: the browser takes this clip when asked for hardware decoding (Firefox may say so without any)."
+  else
+    echo "Hardware: the browser will not decode this clip in hardware here."
+  fi
+fi
+echo
+printf '%-8s %9s %11s %8s %8s %10s %8s\n' "" pictures "ms/picture" dropped direct "first, ms" "seek, ms"
+for round in 1 2; do
+  for way in $ways; do
+    s=${EPOCHREALTIME/[.,]/}
+    env ${how[$way]} $play --frames=1 "$clip" < /dev/null
+    first=$(( (${EPOCHREALTIME/[.,]/} - s) / 1000 ))
+    env ${how[$way]} $play --pause --script=$share/bench.lua --script-opts=video-bench-seeks=5 "$clip" < /dev/null
+    seek="$(said seek)"
+    TIMEFORMAT="%U %S"
+    cpu="$( { time env ${how[$way]} $play --length="$length" --script=$share/bench.lua "$clip" < /dev/null > /dev/null 2>&1; } 2>&1 | tail -1)"
+    read -r pictures dropped <<< "$(said played)"
+    shown="$(sed -n 's/.*ossys: \([0-9]*\) pictures shown by the browser.*/\1/p' "$log" | tail -1)"
+    awk -v w="$way" -v n="${pictures:-0}" -v d="${dropped:-?}" -v b="${shown:-0}" -v f="$first" -v k="${seek:-?}" -v c="$cpu" \
+      'BEGIN { split(c, t, " "); printf "%-8s %9d %11.2f %8s %8d %10d %8s\n", w, n, (n > 0 ? (t[1] + t[2]) * 1000 / n : 0), d, b, f, k }'
+  done
+done
+cat <<'T'
+
+ms/picture  the player's own processor time, its start and all its threads counted; the browser's (its decoder's, and
+            what draws the page) is not in it, and no page can read that: see the browser's own task manager (Chrome:
+            Shift+Esc, the rows of the tab and the GPU process) while each plays.
+direct      pictures the browser showed itself, under the window. first: from the command to the first picture, and out.
+seek        the mean of five exact seeks, paused.
+T

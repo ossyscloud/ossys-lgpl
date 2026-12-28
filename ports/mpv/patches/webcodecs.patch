@@ -3,9 +3,10 @@ OSSys: the browser's own video decoder (WebCodecs) in place of libavcodec's, whe
 toolchains/ports/common/vdec_lavc.c and .h, BSD-3-Clause, copied beside it by the recipe: libavcodec's public
 interface in, ossys/vdec.h out) where it called avcodec_send_packet and avcodec_receive_frame; libavcodec's own
 decoder is still opened, with two threads at most, and takes over if the browser's fails. With OSSYS_WEBCODECS unset
-vdec_lavc.c answers that there is none, and every call is libavcodec's as before. --ossys-webcodecs=yes (mpv.conf) is
-the setting: a process has the browser's decoder only from its start, so the player starts itself again with
-OSSYS_WEBCODECS=1, once, before it has opened anything.
+vdec_lavc.c answers that there is none, and every call is libavcodec's as before. --ossys-webcodecs=yes or no (mpv.conf)
+is the setting: a process has the browser's decoder only from its start, so with yes the player starts itself again with
+OSSYS_WEBCODECS=1, once, before it has opened anything. Left at auto, the environment says: OSSYS_WEBCODECS=auto is
+Configure's tick (ADR 0159), and there is nothing to start again; no turns that off.
 
 --- a/video/decode/vd_lavc.c
 +++ b/video/decode/vd_lavc.c
@@ -91,30 +92,41 @@ OSSYS_WEBCODECS=1, once, before it has opened anything.
          {"no", -1}, {"absolute", 0}, {"yes", 1}, {"always", 1}, {"default", 2})},
      {"hr-seek-demuxer-offset", OPT_FLOAT(hr_seek_demuxer_offset)},
      {"hr-seek-framedrop", OPT_BOOL(hr_seek_framedrop)},
-+    {"ossys-webcodecs", OPT_BOOL(ossys_webcodecs)},
++    {"ossys-webcodecs", OPT_CHOICE(ossys_webcodecs, {"auto", -1}, {"no", 0}, {"yes", 1})},
      {"autosync", OPT_CHOICE(autosync, {"no", -1}), M_RANGE(0, 10000)},
  
      {"term-osd", OPT_CHOICE(term_osd,
+@@ -1047,6 +1048,7 @@
+     .chapter_seek_threshold = 5.0,
+     .hr_seek = 2,
+     .hr_seek_framedrop = true,
++    .ossys_webcodecs = -1,
+     .sync_max_video_change = 1,
+     .sync_max_audio_change = 0.125,
+     .sync_max_factor = 5,
 --- a/options/options.h
 +++ b/options/options.h
 @@ -273,6 +273,7 @@
      int hr_seek;
      float hr_seek_demuxer_offset;
      bool hr_seek_framedrop;
-+    bool ossys_webcodecs;
++    int ossys_webcodecs;
      double audio_delay;
      float default_max_pts_correction;
      int autosync;
 --- a/player/main.c
 +++ b/player/main.c
-@@ -374,6 +374,15 @@
+@@ -374,6 +374,18 @@
              return r == M_OPT_EXIT ? 1 : -1;
      }
  
 +    // OSSys: --ossys-webcodecs=yes asks for the browser's own video decoder, which a process has only from its
 +    // start (OSSYS_WEBCODECS=1 in its environment, which says the same): so the player starts itself again
 +    // with that set, before it has opened anything, and carries on as it is if it cannot.
-+    if (opts->ossys_webcodecs && mpctx->is_cli && options && !getenv("OSSYS_WEBCODECS")) {
++    const char *ossys_env = getenv("OSSYS_WEBCODECS");
++    if (!opts->ossys_webcodecs && ossys_env && !strcmp(ossys_env, "auto"))
++        setenv("OSSYS_WEBCODECS", "0", 1); // the desktop's setting, which the player's own overrules
++    if (opts->ossys_webcodecs == 1 && mpctx->is_cli && options && !ossys_env) {
 +        setenv("OSSYS_WEBCODECS", "1", 1);
 +        terminal_uninit();
 +        execvp(options[-1], options - 1);

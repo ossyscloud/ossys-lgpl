@@ -42,7 +42,7 @@ new file mode 100644
 index 0000000..e874aff
 --- /dev/null
 +++ b/video/out/opengl/context_sdl.c
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,371 @@
 +/*
 + * This file is part of mpv.
 + *
@@ -112,6 +112,9 @@ index 0000000..e874aff
 +    int num_dropped;
 +    struct m_config_cache *opts_cache;
 +    double scale;       // the drawable's pixels to each of the window's points
++    int events;         // VO_EVENT_* for the output, given at its next control
++    int settle;         // frames still to draw after a resize
++    int64_t shown;      // when a frame was last shown
 +};
 +
 +static void *get_proc_address(void *ctx, const char *name)
@@ -122,7 +125,13 @@ index 0000000..e874aff
 +static void sdl_swap_buffers(struct ra_ctx *ctx)
 +{
 +    struct priv *p = ctx->priv;
++    p->shown = mp_time_ns();
 +    SDL_GL_SwapWindow(p->window);
++    // (The drawing buffer takes the window's new size at a swap: drawn again at it, also when paused.)
++    if (p->settle > 0) {
++        p->settle--;
++        ctx->vo->want_redraw = true;
++    }
 +}
 +
 +static void sdl_uninit(struct ra_ctx *ctx)
@@ -194,6 +203,8 @@ index 0000000..e874aff
 +    ctx->vo->dwidth = w;
 +    ctx->vo->dheight = h;
 +    ra_gl_ctx_resize(ctx->swapchain, w, h, 0);
++    p->events |= VO_EVENT_RESIZE;
++    p->settle = 3;
 +}
 +
 +static void set_fullscreen(struct ra_ctx *ctx)
@@ -231,6 +242,9 @@ index 0000000..e874aff
 +static int sdl_control(struct ra_ctx *ctx, int *events, int request, void *arg)
 +{
 +    struct priv *p = ctx->priv;
++    // (The output lays the video out again when it is told here, and says so to the player.)
++    *events |= p->events;
++    p->events = 0;
 +    switch (request) {
 +    case VOCTRL_VO_OPTS_CHANGED: {
 +        void *opt;
@@ -294,6 +308,10 @@ index 0000000..e874aff
 +    if (wait_ns > MP_TIME_US_TO_NS(100))
 +        wait_ns = MPMAX(wait_ns, MP_TIME_MS_TO_NS(1));
 +    int timeout_ms = MPCLAMP(wait_ns / MP_TIME_MS_TO_NS(1), 0, 10000);
++    // (SDL 2 can lose a wake-up: an event another thread pushes between SDL's look at its queue and its saying that it
++    // waits wakes nobody, and playing stood still until a key or the timeout. So no long waits while frames are shown.)
++    if (mp_time_ns() - p->shown < MP_TIME_S_TO_NS(1))
++        timeout_ms = MPMIN(timeout_ms, 50);
 +    SDL_Event ev;
 +    while (SDL_WaitEventTimeout(&ev, timeout_ms)) {
 +        timeout_ms = 0;
@@ -305,7 +323,6 @@ index 0000000..e874aff
 +                break;
 +            case SDL_WINDOWEVENT_SIZE_CHANGED:
 +                resize(ctx);
-+                vo_event(vo, VO_EVENT_RESIZE);
 +                break;
 +            case SDL_WINDOWEVENT_ENTER:
 +                mp_input_put_key(vo->input_ctx, MP_KEY_MOUSE_ENTER);

@@ -30,7 +30,9 @@
 # The browser's own video decoder (WebCodecs; ADR 0158), off unless asked for: patches/webcodecs.patch has vd_lavc
 # give its packets to the base's toolchains/ports/common/vdec_lavc.c (BSD-3-Clause, compiled in here), which sends
 # them to the browser's decoder through ossys/vdec.h when the player was started with OSSYS_WEBCODECS=1, or with
-# --ossys-webcodecs=yes in an mpv.conf (it then starts itself again with the variable set). FFmpeg is not changed.
+# --ossys-webcodecs=yes in an mpv.conf (it then starts itself again with the variable set), or with Configure's tick
+# (OSSYS_WEBCODECS=auto, which --ossys-webcodecs=no turns off). FFmpeg is not changed. Pictures the browser decoded are
+# shown by it, under the window, where the renderer would only scale them (patches/webvideo-layer.patch; ADR 0159).
 source "${OSSYS_ROOT:?the base checkout: pnpm ports sets it}/toolchains/ports/lib.sh"
 source "$(port gtk3)/meson.sh"
 here="$(port mpv)"
@@ -38,6 +40,10 @@ version=0.42.0
 for d in gles ffmpeg lua libass libplacebo; do "$(port "$d")/build.sh"; done
 # (OSSys's defaults, /etc/mpv/mpv.conf: put in place whether or not mpv is built again.)
 install -D -m 644 "$here/mpv.conf" "$out/etc/mpv/mpv.conf"
+# (video-bench: a clip played by FFmpeg's decoder and the browser's, copied and shown directly, and what each costs.)
+install -D -m 755 "$here/bench/video-bench" "$out/usr/bin/video-bench"
+install -D -m 644 "$here/bench/bench.lua" "$out/usr/share/video-bench/bench.lua"
+install -D -m 644 "$here/../../tests/media/h264.mp4" "$out/usr/share/video-bench/clip.mp4"
 vdec="$repo/toolchains/ports/common"
 m_up_to_date mpv ffmpeg lua libass libplacebo sjlj-libs sdl2 gles "$here"/patches/*.patch "$vdec/vdec_lavc.c" "$vdec/vdec_lavc.h" "$repo/packages/c/include/ossys/vdec.h" && [ -x "$out/usr/bin/mpv" ] && exit 0
 
@@ -114,12 +120,14 @@ install -m 644 "$ports/libass-0.17.5/COPYING" "$doc/LICENSE.libass"
 sed -n '/^\* Copyright (C) 1994-2015 Lua.org/,/^\*\//p' "$ports/lua-5.2.4/src/lua.h" > "$doc/LICENSE.Lua"
 cat > "$doc/SOURCE" <<EOT
 mpv $version: https://github.com/mpv-player/mpv/archive/v$version/mpv-$version.tar.gz
-(sha256 bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd), with four changes of OSSys's,
+(sha256 bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd), with five changes of OSSys's,
 ossys/subprocess-spawn.patch (subprocesses started by posix_spawnp, as there is no fork),
 ossys/sdl-drop-files.patch (files dropped on the sdl output's window are played),
-ossys/sdl-gl-context.patch (an OpenGL ES context made by SDL for the gpu output, --gpu-context=sdl) and
+ossys/sdl-gl-context.patch (an OpenGL ES context made by SDL for the gpu output, --gpu-context=sdl),
 ossys/webcodecs.patch (the browser's own video decoder where asked for, --ossys-webcodecs=yes, through
-ossys/vdec_lavc.c and .h, OSSys's own files under BSD-3-Clause, compiled in), built by
+ossys/vdec_lavc.c and .h, OSSys's own files under BSD-3-Clause, compiled in) and
+ossys/webvideo-layer.patch (that decoder's pictures shown by the browser under the window; the two files it
+adds, ossys_layer.c and .h, are OSSys's own, BSD-3-Clause), built by
 components/ossys-lgpl/ports/mpv/build.sh in OSSys's repository, configured with -Dgpl=false: the whole is
 LGPL-2.1-or-later (LICENSE.LGPL, Copyright).
 Linked with, unmodified:

@@ -23,4 +23,5 @@ The stream names its colours (the last three settings), so that a browser that c
 Firefox does here, and mpv, which converts the others, use the same matrix: for a stream that names none each guesses
 for itself, and for a picture this small their guesses differ.
 
-It is the tests' own, under the component's licence, as its other test files are.
+It is the tests' own, under the component's licence, as its other test files are. mpv's recipe also installs it as
+`/usr/share/video-bench/clip.mp4`, what the command `video-bench` plays when it is given no clip.

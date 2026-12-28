@@ -38,11 +38,12 @@ ports/gtk3/print-backends.patch, static-print-backends.patch
 ports/glib/gspawn-posix-spawn.patch
     GLib, LGPL-2.1-or-later.
 ports/mpv/patches/sdl-drop-files.patch, sdl-gl-context.patch,
-subprocess-spawn.patch, webcodecs.patch
+subprocess-spawn.patch, webcodecs.patch, webvideo-layer.patch
     mpv, LGPL-2.1-or-later (its -Dgpl=false build). (webcodecs.patch has
     mpv call vdec_lavc.c, a file of OSSys's base under BSD-3-Clause,
     toolchains/ports/common there, which the recipe compiles into mpv; it
-    is not in this repository.)
+    is not in this repository. The two files webvideo-layer.patch adds,
+    video/out/gpu/ossys_layer.c and .h, are OSSys's own, BSD-3-Clause.)
 ports/gnuplot/ossys.patch
     gnuplot, under gnuplot's licence (changes as a patch to the release, as
     that licence asks); its text, the release's Copyright file, is

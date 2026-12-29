@@ -127,6 +127,15 @@ provider registered by the broker itself (a static program loads no modules), an
 Claws Mail use Enchant; Mousepad's spell-checking plugin uses gspell (`../gspell`), whose language names are a
 table of ours rather than ICU's. With LANG unset each takes British English.
 
+**File dialogs.** A `GtkFileChooserDialog` that is to appear is OSSys's own file chooser (the base's ADR 0164; what it
+does is in the base's `docs/ref/ports.md`, "GTK's file dialogs", and at the head of `gtkfilechooserossys.c`). The hooks
+are `file-chooser.patch`: the dialog's `show` and `hide`, its delegate methods (`gtkfilechooserutils.c`: what is set is noted,
+what is asked is answered from the user's choice), `gtk_dialog_run` (a dialog left visible is asked for again) and
+`gtk_window_present_with_time` (there is no mapped window to bring forward). The dialog's visible flag and its grab are
+as GTK's would be, so a modal one still blocks the program's windows. The program is told nothing has changed;
+two ports changed all the same: Geany's tick for hidden files is marked `gtk-file-chooser-has`, and Mousepad lists every
+encoding at once. `OSSYS_GTK_CHOOSER=gtk` brings GTK's dialogs back.
+
 **Data.** GSettings schemas (GTK's file chooser asks for its own, and aborts without them) are compiled
 at build time by the build machine's `glib-compile-schemas`; the backend is the built-in memory one
 (`GSETTINGS_BACKEND=memory`: settings last as long as the program). No D-Bus, no GVfs (local files only),

@@ -1,0 +1,200 @@
+--- a/gtk/gtkdialog.c
++++ b/gtk/gtkdialog.c
+@@ -29,6 +29,7 @@
+ 
+ #include "gtkbutton.h"
+ #include "gtkdialog.h"
++#include "gtkfilechooserossys.h"
+ #include "gtkdialogprivate.h"
+ #include "gtkheaderbar.h"
+ #include "gtkbbox.h"
+@@ -1393,6 +1394,8 @@
+                       G_CALLBACK (run_destroy_handler),
+                       &ri);
+ 
++  _gtk_file_chooser_ossys_run (dialog, TRUE);
++
+   ri.loop = g_main_loop_new (NULL, FALSE);
+ 
+   gdk_threads_leave ();
+@@ -1403,6 +1406,8 @@
+ 
+   ri.loop = NULL;
+ 
++  _gtk_file_chooser_ossys_run (dialog, FALSE);
++
+   if (!ri.destroyed)
+     {
+       if (!was_modal)
+--- a/gtk/gtkfilechooserdialog.c
++++ b/gtk/gtkfilechooserdialog.c
+@@ -20,6 +20,7 @@
+ #include "config.h"
+ 
+ #include "gtkfilechooserdialog.h"
++#include "gtkfilechooserossys.h"
+ 
+ #include "gtkfilechooserprivate.h"
+ #include "gtkfilechooserwidget.h"
+@@ -251,6 +252,21 @@
+                          G_IMPLEMENT_INTERFACE (GTK_TYPE_FILE_CHOOSER,
+                                                 _gtk_file_chooser_delegate_iface_init))
+ 
++/* (OSSys: the system's chooser in place of the dialog, where it can be: gtkfilechooserossys.c.) */
++static void
++gtk_file_chooser_dialog_show (GtkWidget *widget)
++{
++  if (!_gtk_file_chooser_ossys_show (widget))
++    GTK_WIDGET_CLASS (gtk_file_chooser_dialog_parent_class)->show (widget);
++}
++
++static void
++gtk_file_chooser_dialog_hide (GtkWidget *widget)
++{
++  if (!_gtk_file_chooser_ossys_hide (widget))
++    GTK_WIDGET_CLASS (gtk_file_chooser_dialog_parent_class)->hide (widget);
++}
++
+ static void
+ gtk_file_chooser_dialog_class_init (GtkFileChooserDialogClass *class)
+ {
+@@ -261,6 +277,8 @@
+   gobject_class->get_property = gtk_file_chooser_dialog_get_property;
+   gobject_class->notify = gtk_file_chooser_dialog_notify;
+ 
++  widget_class->show = gtk_file_chooser_dialog_show;
++  widget_class->hide = gtk_file_chooser_dialog_hide;
+   widget_class->map = gtk_file_chooser_dialog_map;
+   widget_class->unmap = gtk_file_chooser_dialog_unmap;
+   widget_class->size_allocate = gtk_file_chooser_dialog_size_allocate;
+@@ -648,6 +666,7 @@
+   /* Act only on response IDs we recognize */
+   if (is_stock_accept_response_id (response_id) &&
+       !priv->response_requested &&
++      !_gtk_file_chooser_ossys_answering (dialog) &&
+       !_gtk_file_chooser_embed_should_respond (GTK_FILE_CHOOSER_EMBED (priv->widget)))
+     {
+       g_signal_stop_emission_by_name (dialog, "response");
+--- a/gtk/gtkfilechooserutils.c
++++ b/gtk/gtkfilechooserutils.c
+@@ -20,6 +20,7 @@
+ #include "config.h"
+ #include "gtkfilechooserutils.h"
+ #include "gtkfilechooser.h"
++#include "gtkfilechooserossys.h"
+ #include "gtkfilesystem.h"
+ #include "gtktypebuiltins.h"
+ #include "gtkintl.h"
+@@ -187,6 +188,8 @@
+   g_return_if_fail (GTK_IS_FILE_CHOOSER (delegate));
+ 
+   g_object_set_data (G_OBJECT (receiver), I_("gtk-file-chooser-delegate"), delegate);
++  /* (OSSys: whose dialog it is, gtkfilechooserossys.c.) */
++  g_object_set_data (G_OBJECT (delegate), I_("gtk-file-chooser-receiver"), receiver);
+   g_signal_connect (delegate, "notify",
+ 		    G_CALLBACK (delegate_notify), receiver);
+   g_signal_connect (delegate, "current-folder-changed",
+@@ -224,6 +227,7 @@
+ 		      GFile             *file,
+ 		      GError           **error)
+ {
++  _gtk_file_chooser_ossys_note_file (chooser, file);
+   return gtk_file_chooser_select_file (get_delegate (chooser), file, error);
+ }
+ 
+@@ -249,6 +253,10 @@
+ static GSList *
+ delegate_get_files (GtkFileChooser *chooser)
+ {
++  GSList *chosen;
++
++  if (_gtk_file_chooser_ossys_files (chooser, &chosen))
++    return chosen;
+   return gtk_file_chooser_get_files (get_delegate (chooser));
+ }
+ 
+@@ -311,12 +319,17 @@
+ 			     GFile           *file,
+ 			     GError         **error)
+ {
++  _gtk_file_chooser_ossys_note_folder (chooser, file);
+   return gtk_file_chooser_set_current_folder_file (get_delegate (chooser), file, error);
+ }
+ 
+ static GFile *
+ delegate_get_current_folder (GtkFileChooser *chooser)
+ {
++  GFile *folder;
++
++  if (_gtk_file_chooser_ossys_folder (chooser, &folder))
++    return folder;
+   return gtk_file_chooser_get_current_folder_file (get_delegate (chooser));
+ }
+ 
+@@ -324,12 +337,18 @@
+ delegate_set_current_name (GtkFileChooser *chooser,
+ 			   const gchar    *name)
+ {
++  if (_gtk_file_chooser_ossys_note_name (chooser, name))
++    return;
+   gtk_file_chooser_set_current_name (get_delegate (chooser), name);
+ }
+ 
+ static gchar *
+ delegate_get_current_name (GtkFileChooser *chooser)
+ {
++  gchar *name;
++
++  if (_gtk_file_chooser_ossys_name (chooser, &name))
++    return name;
+   return gtk_file_chooser_get_current_name (get_delegate (chooser));
+ }
+ 
+--- a/gtk/gtkwindow.c
++++ b/gtk/gtkwindow.c
+@@ -33,6 +33,7 @@
+ 
+ #include "gtkprivate.h"
+ #include "gtkwindowprivate.h"
++#include "gtkfilechooserossys.h"
+ #include "gtkaccelgroupprivate.h"
+ #include "gtkbindings.h"
+ #include "gtkcsscornervalueprivate.h"
+@@ -10580,6 +10581,9 @@
+ 
+   g_return_if_fail (GTK_IS_WINDOW (window));
+ 
++  if (_gtk_file_chooser_ossys_present (window))
++    return;
++
+   priv = window->priv;
+   widget = GTK_WIDGET (window);
+ 
+--- a/gtk/meson.build
++++ b/gtk/meson.build
+@@ -188,6 +188,8 @@
+   'gtkfilechoosernative.c',
+   'gtkfilechoosernativeportal.c',
+   'gtkfilechooserutils.c',
++  'gtkfilechooserossys.c',
++  'ossys/ossys.c',
+   'gtkfilechooserwidget.c',
+   'gtkfilefilter.c',
+   'gtkfilesystem.c',
+@@ -983,12 +985,15 @@
+ endforeach
+ 
+ # Library
++# (OSSys: the C bindings gtkfilechooserossys.c calls the desktop by, which the recipe puts there.)
++ossysinc = include_directories('ossys/include')
++
+ libgtk = library('gtk-3',
+                  soversion: gtk_soversion,
+                  version: gtk_library_version,
+                  sources: [typefuncs, gtk_sources, gtkmarshal_h, gtkprivatetypebuiltins_h],
+                  c_args: gtk_cargs + common_cflags,
+-                 include_directories: [confinc, gdkinc, gtkinc],
++                 include_directories: [confinc, gdkinc, gtkinc, ossysinc],
+                  dependencies: gtk_deps + [libgdk_dep] + gtk_included_im_deps,
+                  link_with: libgdk,
+                  link_args: common_ldflags,

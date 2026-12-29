@@ -33,8 +33,11 @@ offered with them.
 
 Files under a program's licence, by recipe
 
-ports/gtk3/print-backends.patch, static-print-backends.patch
-    GTK 3, LGPL-2.1-or-later.
+ports/gtk3/print-backends.patch, static-print-backends.patch,
+file-chooser.patch, gtkfilechooserossys.c, gtkfilechooserossys.h
+    GTK 3, LGPL-2.1-or-later. (gtkfilechooserossys.c calls OSSys's base
+    through its C bindings, packages/c there, BSD-3-Clause, which the recipe
+    compiles into libgtk-3.a; they are not in this repository.)
 ports/glib/gspawn-posix-spawn.patch
     GLib, LGPL-2.1-or-later.
 ports/mpv/patches/sdl-drop-files.patch, sdl-gl-context.patch,

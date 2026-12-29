@@ -54,7 +54,8 @@ test("a video double-clicked plays in Player (mpv); a sound dropped on it plays 
 });
 
 // The browser's own video decoder in place of libavcodec's (WebCodecs; ADR 0158, ports/mpv/patches/webcodecs.patch), which
-// mpv has only when started with OSSYS_WEBCODECS=1: tests/media/h264.mp4 (README.md there: 30 pictures, 3 s) played to
+// mpv has when started with OSSYS_WEBCODECS=1, or auto (the desktop's, unless Configure's tick is off), and not with 0, which
+// the runs by libavcodec say: tests/media/h264.mp4 (README.md there: 30 pictures, 3 s) played to
 // numbered pictures by libavcodec, then by the browser's decoder, then by the browser's decoder made to fail after 14
 // pictures, where libavcodec's takes over from the last key frame. Each time every picture is there once, and the ones
 // looked at (as 8 by 8 means of their colours: before, at and after the failure, and the last) are libavcodec's own to
@@ -98,6 +99,18 @@ test("mpv plays a clip by the browser's own decoder: every picture, the same as 
   const took = Number(/took (\d+)/.exec(await sh(page, term, "s=${EPOCHREALTIME/./}; OSSYS_WEBCODECS=1 mpv --no-config --no-terminal --ao=null --vo=null /home/h264.mp4; e=${EPOCHREALTIME/./}; echo took $(( (e - s) / 1000 ))", 60_000))?.[1]);
   expect(took).toBeGreaterThanOrEqual(2900);
   expect(took).toBeLessThan(8000);
+  // An exact seek decodes from the key frame before the place (there is one each second), and copies only what it shows, not
+  // what it passes over: to 2.9 s, the last of ten pictures; and past them all, where the last is wanted after all.
+  for (const to of ["2.9", "2.99"]) {
+    const sought = await sh(page, term, `rm -rf /tmp/at; OSSYS_WEBCODECS=1 mpv --no-config --no-terminal --ao=null --hr-seek=yes --start=${to} --vo=image --vo-image-format=png --vo-image-outdir=/tmp/at --log-file=/tmp/l /home/h264.mp4; grep -o 'ossys: .* copied' /tmp/l; echo pictures $(ls /tmp/at | wc -l)`, 60_000);
+    const [, given, copied] = /ossys: (\d+) pictures from the browser since the last seek, (\d+) copied/.exec(sought) ?? [];
+    // (Past the end the last picture is copied when it is drawn, which may be after this was said.)
+    expect(Number(given), sought).toBe(10);
+    expect(to === "2.9" ? [1] : [0, 1], sought).toContain(Number(copied));
+    expect(sought).toMatch(/^pictures 1$/m);
+    const last = (await sh(page, term, "ffmpeg -loglevel error -i /tmp/at/00000001.png -vf scale=8:8 -f rawvideo -pix_fmt rgb24 - | od -An -v -tu1", 60_000)).trim().split(/\s+/).map(Number);
+    expect(apart([last], [ours.means[4]!])).toBeLessThanOrEqual(TOLERANCE);
+  }
 });
 
 test("when the browser's decoder fails in the middle of a clip, libavcodec's takes over: no picture twice, none left out", async ({ page }) => {
@@ -109,6 +122,38 @@ test("when the browser's decoder fails in the middle of a clip, libavcodec's tak
   expect(fell.said).toMatch(/the browser's decoder failed after \d+ pictures \(made to fail, for a test\): libavcodec decodes from here$/m);
   expect(fell.said).toMatch(/^pictures 30$/m);
   expect(apart(fell.means, ours.means)).toBeLessThanOrEqual(TOLERANCE);
+});
+
+// The same when the browser refuses the stream when asked, and when its decoder, after ten pictures, takes what it is sent and
+// gives nothing more (the helper's script is given such a browser by this test): every picture, soon, and not a word on the terminal.
+test("a stream the browser refuses, or a decoder that stalls, is libavcodec's without a word", async ({ page }) => {
+  test.setTimeout(300_000);
+  let mode = "refuses";
+  await page.context().route("**/vdec-mode", (route) => route.fulfill({ body: mode }));
+  await page.context().route(/personalities\/src\/vdec-worker\.ts/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: `${await response.text()}
+      { const Real = VideoDecoder, asked = Real.isConfigSupported.bind(Real); let mode = "";
+      self.VideoDecoder = class extends Real {
+        static async isConfigSupported(c) { mode = await (await fetch("/vdec-mode")).text(); return mode === "refuses" ? { supported: false } : asked(c); }
+        #given; #held = 0;
+        constructor(init) { const given = { n: 0 }; super({ ...init, output: (f) => { given.n++; init.output(f); } }); this.#given = given; }
+        decode(chunk) { if (mode === "stalls" && this.#given.n >= 10) this.#held++; else super.decode(chunk); }
+        get decodeQueueSize() { return super.decodeQueueSize + this.#held; }
+        flush() { return this.#held ? new Promise(() => {}) : super.flush(); }
+      }; }` });
+  });
+  const term = await clip(page);
+  const ours = await pictures(page, term, "ours", "OSSYS_WEBCODECS=0");
+  for (mode of ["refuses", "stalls"]) {
+    const theirs = await pictures(page, term, mode, "OSSYS_WEBCODECS=1");
+    expect(theirs.said).toContain(mode === "refuses" ? "ossys: the browser will not decode avc1.64000c" : "libavcodec decodes from here");
+    expect(theirs.said).toMatch(/^pictures 30$/m);
+    expect(apart(theirs.means, ours.means)).toBeLessThanOrEqual(TOLERANCE);
+    const quiet = await sh(page, term, "s=${EPOCHREALTIME/./}; OSSYS_WEBCODECS=1 mpv --no-config --ao=null --vo=null --untimed /home/h264.mp4 2>&1 | grep -ci 'ossys\\|browser\\|fail'; e=${EPOCHREALTIME/./}; echo took $(( (e - s) / 1000 ))", 60_000);
+    expect(quiet).toMatch(/^0$/m);
+    expect(Number(/took (\d+)/.exec(quiet)?.[1])).toBeLessThan(8000);
+  }
 });
 
 // Direct presentation (ADR 0159, ports/mpv/patches/webvideo-layer.patch): the clip played to its last picture, where the player
@@ -217,12 +262,12 @@ test("the browser shows the pictures it decoded, under the player's window; what
   await kill();
 });
 
-// Configure's tick (`video.browser-decoder`, System; ADR 0159), here set as a session before this one left it: Player started
+// Configure's tick (`video.browser-decoder`, System; ADR 0159), on as shipped, with nothing set here: Player started
 // from the Filer decodes by the browser and shows its pictures directly, with nothing said to it; `ossys-webcodecs=no` in the
 // user's mpv.conf keeps it off. Unticked in Configure, programs started after that decode with FFmpeg.
-test("Configure's tick turns the browser's video decoder on for the Player, whose own setting wins", async ({ page }) => {
+test("the browser's video decoder is the Player's unless Configure's tick, or its own setting, says not", async ({ page }) => {
   test.setTimeout(240_000);
-  let term = await clip(page, [["video.browser-decoder", "on"]]);
+  let term = await clip(page);
   const said = async (env = "") => (await sh(page, term, `${env} mpv --no-terminal --ao=null --vo=null --frames=1 --log-file=/tmp/t.log /home/h264.mp4; grep -c 'browser decodes' /tmp/t.log`, 60_000)).trim();
   expect(await said()).toBe("1");
   expect(await said("OSSYS_WEBCODECS=0")).toBe("0");
@@ -240,7 +285,7 @@ test("Configure's tick turns the browser's video decoder on for the Player, whos
   await sh(page, term, "/apps/!Configure/!Run System >/dev/null 2>&1 &");
   const system = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "System configuration" }) });
   await expect(system).toBeVisible({ timeout: 60_000 });
-  await system.getByText("Decode video with the browser's decoder (experimental)").click();
+  await system.getByText("Decode video with the browser's decoder").click();
   await system.locator('button[data-name="set"]').click();
   // (A Terminal already open keeps the environment it was started with: a new one.)
   const open = page.locator(".window .close");

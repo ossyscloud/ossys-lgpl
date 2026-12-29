@@ -37,9 +37,9 @@ together.
 mpv's recipe (`ports/mpv`) also compiles in two files of the base's, `toolchains/ports/common/vdec_lavc.c`
 and `.h` (BSD-3-Clause): the browser's own video decoder (WebCodecs) in place
 of libavcodec's, which then stands by and takes over if the browser's fails.
-It is off unless asked for: by Configure's tick (`OSSYS_WEBCODECS=auto` in the environment), or for mpv alone by
-`ossys-webcodecs=yes` in `~/.config/mpv/mpv.conf` or `OSSYS_WEBCODECS=1` in the environment Player is started with
-(`no` and `0` keep it off whatever the tick says). Its pictures are shown by the browser, under the player's window,
+It is used unless Configure's tick is taken off (`OSSYS_WEBCODECS=auto` in the environment is the tick); for mpv alone
+`ossys-webcodecs=yes` or `no` in `~/.config/mpv/mpv.conf`, or `OSSYS_WEBCODECS=1` or `0` in the environment Player is
+started with, decide whatever the tick says. Its pictures are shown by the browser, under the player's window,
 where they need only be scaled (`patches/webvideo-layer.patch`, ADR 0159),
 and FFmpeg itself is not changed.
 

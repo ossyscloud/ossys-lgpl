@@ -27,7 +27,7 @@
 # mpv's one fork, which starts subprocesses (the `run` and `subprocess` commands, ytdl), is replaced by
 # posix_spawnp (patches/subprocess-spawn.patch), and the link would be refused if a fork were left.
 #
-# The browser's own video decoder (WebCodecs; ADR 0158), off unless asked for: patches/webcodecs.patch has vd_lavc
+# The browser's own video decoder (WebCodecs; ADR 0158), used unless Configure's tick is off: patches/webcodecs.patch has vd_lavc
 # give its packets to the base's toolchains/ports/common/vdec_lavc.c (BSD-3-Clause, compiled in here), which sends
 # them to the browser's decoder through ossys/vdec.h when the player was started with OSSYS_WEBCODECS=1, or with
 # --ossys-webcodecs=yes in an mpv.conf (it then starts itself again with the variable set), or with Configure's tick

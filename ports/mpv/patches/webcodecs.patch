@@ -6,7 +6,9 @@ decoder is still opened, with two threads at most, and takes over if the browser
 vdec_lavc.c answers that there is none, and every call is libavcodec's as before. --ossys-webcodecs=yes or no (mpv.conf)
 is the setting: a process has the browser's decoder only from its start, so with yes the player starts itself again with
 OSSYS_WEBCODECS=1, once, before it has opened anything. Left at auto, the environment says: OSSYS_WEBCODECS=auto is
-Configure's tick (ADR 0159), and there is nothing to start again; no turns that off.
+Configure's tick (ADR 0159), and there is nothing to start again; no turns that off. What an exact seek decodes only
+to pass over (mpv's own mark for it, framedrop 2; and 3, ours, which drops nothing: a file's first packets, before mpv
+knows whether to trust their times) is said to vdec_lavc.c, which leaves those pictures in the browser.
 
 --- a/video/decode/vd_lavc.c
 +++ b/video/decode/vd_lavc.c
@@ -56,7 +58,16 @@ Configure's tick (ADR 0159), and there is nothing to start again; no turns that 
      avcodec_free_context(&ctx->avctx);
  
      av_buffer_unref(&ctx->hwdec_dev);
-@@ -1248,7 +1259,8 @@
+@@ -1199,6 +1210,8 @@
+         avctx->skip_frame = ctx->skip_frame;    // normal playback
+     }
+ 
++    ossys_vdec_lavc_passing(ctx->ossys, drop >= 2); // OSSys: on the way to the place sought
++
+     if (ctx->hwdec_request_reinit)
+         reset_avctx(vd);
+ }
+@@ -1248,7 +1261,8 @@
  
      mp_set_av_packet(ctx->avpkt, pkt, &ctx->codec_timebase);
  
@@ -66,7 +77,7 @@ Configure's tick (ADR 0159), and there is nothing to start again; no turns that 
      if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF)
          return ret;
  
-@@ -1291,7 +1303,8 @@
+@@ -1291,7 +1305,8 @@
      if (ctx->num_requeue_packets)
          send_queued_packet(vd);
  
@@ -76,6 +87,18 @@ Configure's tick (ADR 0159), and there is nothing to start again; no turns that 
      if (ret < 0) {
          if (ret == AVERROR_EOF) {
              // If flushing was initialized earlier and has ended now, make it
+--- a/filters/f_decoder_wrapper.c
++++ b/filters/f_decoder_wrapper.c
+@@ -1010,6 +1010,9 @@
+         if (start_pts != MP_NOPTS_VALUE && packet && p->play_dir > 0 &&
+             packet->pts < start_pts - .005 && !p->has_broken_packet_pts)
+             framedrop_type = 2;
++        else if (!framedrop_type && start_pts != MP_NOPTS_VALUE && packet &&
++                 p->play_dir > 0 && packet->pts < start_pts - .005)
++            framedrop_type = 3; // OSSys: likely passed over (vd_lavc)
+ 
+         p->decoder->control(p->decoder->f, VDCTRL_SET_FRAMEDROP, &framedrop_type);
+     }
 --- a/meson.build
 +++ b/meson.build
 @@ -222,6 +222,7 @@

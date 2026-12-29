@@ -71,6 +71,7 @@ typedef struct
   gboolean own;         /* GTK's own is wanted this time ("More options...") */
   gboolean answering, running;
   guint again;
+  GSList *before;       /* the program's dialogs that were up when it was last answered (to compare with only) */
 } System;
 
 static ossys_handle wimp;
@@ -114,6 +115,7 @@ system_free (gpointer data)
   g_clear_object (&s->folder);
   g_free (s->name);
   g_slist_free_full (s->files, g_object_unref);
+  g_slist_free (s->before);
   g_ptr_array_unref (s->questions);
   g_ptr_array_unref (s->filters);
   g_array_unref (s->buttons);
@@ -319,16 +321,17 @@ takes (GtkFileFilter *filter, const char *extension)
   return taken;
 }
 
-/* A type's patterns (none: every file, also where they cannot be told: a file is never hidden that the program would take). */
+/* A type's patterns (none: every file, also where they cannot be told: a file is never hidden that the program would take).
+ * `names`: a type that has names is those alone, whatever MIME types unknown here it has too, as every file is offered beside it. */
 static GPtrArray *
-patterns_of (GtkFileFilter *filter)
+patterns_of (GtkFileFilter *filter, gboolean names)
 {
   GPtrArray *patterns = g_ptr_array_new_with_free_func (g_free);
   GVariant *variant = g_variant_ref_sink (gtk_file_filter_to_gvariant (filter));
   GVariantIter *rules;
   const char *name, *rule;
   guint32 type;
-  gboolean every = FALSE;
+  gboolean every = FALSE, unknown = FALSE;
 
   g_variant_get (variant, "(&sa(us))", &name, &rules);
   while (g_variant_iter_next (rules, "(u&s)", &type, &rule))
@@ -338,8 +341,10 @@ patterns_of (GtkFileFilter *filter)
       else if (type == 0)
         add_pattern (patterns, rule, "");
       else if (!add_mime (patterns, rule))
-        every = TRUE;
+        unknown = TRUE;
     }
+  if (unknown && !(names && patterns->len))
+    every = TRUE;
   if (!every && patterns->len == 0 && !takes (filter, "ossys-none"))
     {
       /* A function: the extensions its name gives ("Text (*.txt)"), then those known. */
@@ -370,6 +375,8 @@ typedef struct
   GHashTable *named;    /* a widget to the text of the label that is its mnemonic's */
   char *label;          /* the last label met and not yet used */
   gboolean lost;        /* something is there that no question can stand for */
+  gboolean preview;     /* the dialog has a preview, which only GTK's own can show */
+  gboolean all;         /* "All files" is among the types, though the dialog has no such type */
 } Walk;
 
 /* The first label within a widget: a button's, an expander's. */
@@ -415,6 +422,30 @@ question_new (Walk *walk, GtkWidget *widget, const char *own)
   q->means = g_ptr_array_new ();
   g_clear_pointer (&walk->label, g_free);
   return q;
+}
+
+/* A tick that would do nothing here: whether to show the preview there is not, or all files where a type is that. (By its
+ * words, for want of anything else to tell it by: LibreOffice's, Inkscape's and GIMP's.) */
+static gboolean
+tick_has_no_use (Walk *walk, const char *text)
+{
+  char *folded = g_utf8_casefold (text ? text : "", -1);
+  gboolean none = (walk->preview && (g_str_equal (folded, "preview") || g_str_has_suffix (folded, " preview")))
+    || (walk->all && g_str_equal (folded, "show all files"));
+
+  g_free (folded);
+  return none;
+}
+
+/* A label that ends with what is chosen, in brackets, without it, as the pull-down shows that ("Select File Type (By Extension)"). */
+static void
+label_without_value (Question *q)
+{
+  gsize n = strlen (q->label);
+  char *open = g_strrstr (q->label, " (");
+
+  if (open && open != q->label && q->label[n - 1] == ')' && q->label + n - open > 3 && q->value && strncmp (q->value, open + 2, q->label + n - open - 3) == 0)
+    *open = 0;
 }
 
 /* An option of a question; two of one name are told apart, as the answer is the words alone. */
@@ -538,6 +569,7 @@ question_of_rows (Walk *walk, GtkWidget *widget, GtkTreeModel *model, GtkTreePat
   g_ptr_array_set_free_func (q->means, (GDestroyNotify) gtk_tree_path_free);
   q->value = g_strdup ("");
   gtk_tree_model_foreach (model, row_add, &rows);
+  label_without_value (q);
   return q;
 }
 
@@ -625,6 +657,8 @@ questions_of (Walk *walk, GtkWidget *widget)
     }
   else if (GTK_IS_CHECK_BUTTON (widget))
     {
+      if (tick_has_no_use (walk, text_within (widget)))
+        return;
       q = question_new (walk, widget, text_within (widget));
       q->value = g_strdup (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (widget)) ? "on" : "off");
     }
@@ -667,8 +701,10 @@ questions_of (Walk *walk, GtkWidget *widget)
     {
       GtkWidget *child = gtk_bin_get_child (GTK_BIN (widget));
 
-      g_free (walk->label);
-      walk->label = g_strdup (gtk_expander_get_label (GTK_EXPANDER (widget)));
+      g_clear_pointer (&walk->label, g_free);
+      /* (Its text, not gtk_expander_get_label's, which has the mnemonic's underscore.) */
+      if (gtk_expander_get_label_widget (GTK_EXPANDER (widget)))
+        walk->label = g_strdup (text_within (gtk_expander_get_label_widget (GTK_EXPANDER (widget))));
       if (child)
         questions_of (walk, child);
       return;
@@ -821,7 +857,8 @@ ask (System *s)
   GPtrArray *labels, *patterns;
   GSList *filters, *l;
   GtkFileFilter *current;
-  Walk walk = { s, NULL, NULL, FALSE };
+  Walk walk = { s, NULL, NULL, FALSE, FALSE, FALSE };
+  gboolean unlisted;
   ossys_desktop_file_filter_t *types;
   ossys_desktop_file_question_t *questions;
   ossys_desktop_file_ask_t request;
@@ -852,10 +889,45 @@ ask (System *s)
       return FALSE;
     }
 
+  /* Its types. One in force that is not among those the dialog offers (GIMP sets one so, with no name, for all it can open)
+   * is offered with every file beside it, or as that if it is that. */
+  current = gtk_file_chooser_get_filter (chooser);
+  filters = gtk_file_chooser_list_filters (chooser);
+  unlisted = current && !g_slist_find (filters, current);
+  if (unlisted)
+    filters = g_slist_append (filters, current);
+  for (l = filters; l && s->filters->len < MOST_FILTERS - 1; l = l->next)
+    g_ptr_array_add (s->filters, g_object_ref (l->data));
+  g_slist_free (filters);
+
+  types = g_new0 (ossys_desktop_file_filter_t, s->filters->len + 1);
+  patterns = g_ptr_array_new_with_free_func ((GDestroyNotify) g_ptr_array_unref);
+  memset (&request, 0, sizeof request);
+  for (i = 0; i < s->filters->len; i++)
+    {
+      GtkFileFilter *f = g_ptr_array_index (s->filters, i);
+      GPtrArray *p = patterns_of (f, unlisted && f == current);
+
+      g_ptr_array_add (patterns, p);
+      types[i].name = gtk_file_filter_get_name (f) ? gtk_file_filter_get_name (f) : p->len ? _("Known types") : _("All files");
+      types[i].patterns.items = (const char **) p->pdata;
+      types[i].patterns.len = p->len;
+      if (f == current)
+        {
+          request.filter = i;
+          walk.all = unlisted && p->len > 0;
+        }
+    }
+  request.filters.items = types;
+  request.filters.len = s->filters->len;
+  /* (Of no filter of the dialog's: an answer with it leaves the dialog's as it was.) */
+  if (walk.all)
+    types[request.filters.len++].name = _("All files");
+
   /* The widgets beside the file: the extra one (the program's choices are in it too), and any packed into the dialog. */
   walk.named = g_hash_table_new (NULL, NULL);
-  if (preview)
-    walk.lost = TRUE;
+  walk.preview = preview != NULL;
+  walk.lost |= walk.preview;
   if (extra)
     {
       gboolean lost = walk.lost;
@@ -879,29 +951,6 @@ ask (System *s)
   g_clear_object (&extra);
   g_clear_object (&preview);
 
-  current = gtk_file_chooser_get_filter (chooser);
-  filters = gtk_file_chooser_list_filters (chooser);
-  if (current && !g_slist_find (filters, current))
-    filters = g_slist_append (filters, current);
-  for (l = filters; l && s->filters->len < MOST_FILTERS; l = l->next)
-    g_ptr_array_add (s->filters, g_object_ref (l->data));
-  g_slist_free (filters);
-
-  types = g_new0 (ossys_desktop_file_filter_t, s->filters->len + 1);
-  patterns = g_ptr_array_new_with_free_func ((GDestroyNotify) g_ptr_array_unref);
-  memset (&request, 0, sizeof request);
-  for (i = 0; i < s->filters->len; i++)
-    {
-      GtkFileFilter *f = g_ptr_array_index (s->filters, i);
-      GPtrArray *p = patterns_of (f);
-
-      g_ptr_array_add (patterns, p);
-      types[i].name = gtk_file_filter_get_name (f) ? gtk_file_filter_get_name (f) : _("Files");
-      types[i].patterns.items = (const char **) p->pdata;
-      types[i].patterns.len = p->len;
-      if (f == current)
-        request.filter = i;
-    }
   questions = g_new0 (ossys_desktop_file_question_t, s->questions->len + 1);
   for (i = 0; i < s->questions->len; i++)
     {
@@ -924,8 +973,6 @@ ask (System *s)
     : action == GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER ? OSSYS_DESKTOP_FILE_ASK_KIND_DIRECTORY
     : several ? OSSYS_DESKTOP_FILE_ASK_KIND_OPEN_SEVERAL : OSSYS_DESKTOP_FILE_ASK_KIND_OPEN;
   request.name = action == GTK_FILE_CHOOSER_ACTION_SAVE && s->name && !strchr (s->name, '/') ? s->name : "";
-  request.filters.items = types;
-  request.filters.len = s->filters->len;
   request.questions.items = questions;
   request.questions.len = s->questions->len;
   request.buttons.items = (const char **) labels->pdata;
@@ -1026,6 +1073,34 @@ confirmed (System *s, const char *chosen)
   return good;
 }
 
+/* The program's other dialogs that are up. */
+static GSList *
+dialogs_up (System *s)
+{
+  GList *all = gtk_window_list_toplevels (), *l;
+  GSList *up = NULL;
+
+  for (l = all; l; l = l->next)
+    if (GTK_IS_DIALOG (l->data) && l->data != s->dialog && !GTK_IS_FILE_CHOOSER (l->data) && gtk_widget_get_mapped (l->data))
+      up = g_slist_prepend (up, l->data);
+  g_list_free (all);
+  return up;
+}
+
+/* Whether one is up that was not when the dialog was answered: what the program says of it (GIMP's of an export that failed,
+ * which is not modal). */
+static gboolean
+says_something (System *s)
+{
+  GSList *up = dialogs_up (s), *l;
+  gboolean new = FALSE;
+
+  for (l = up; l && !new; l = l->next)
+    new = !g_slist_find (s->before, l->data);
+  g_slist_free (up);
+  return new;
+}
+
 /* After a response a dialog stays up until the program hides it; one still up (a save that failed, say) is asked for again,
  * once nothing else of the program's is before the user. */
 static gboolean
@@ -1039,7 +1114,7 @@ ask_again (gpointer data)
       s->again = 0;
       return G_SOURCE_REMOVE;
     }
-  if ((grab && grab != GTK_WIDGET (s->dialog)) || !gtk_widget_get_sensitive (GTK_WIDGET (s->dialog)))
+  if ((grab && grab != GTK_WIDGET (s->dialog)) || !gtk_widget_get_sensitive (GTK_WIDGET (s->dialog)) || says_something (s))
     return G_SOURCE_CONTINUE;
   return ask_now (s);
 }
@@ -1050,6 +1125,8 @@ respond (System *s, int response)
   GtkFileChooserDialog *dialog = s->dialog;
 
   s->answering = TRUE;
+  g_slist_free (s->before);
+  s->before = dialogs_up (s);
   gtk_dialog_response (GTK_DIALOG (dialog), response);
   /* (The caller holds the dialog, so `s` is still there.) */
   s->answering = FALSE;
@@ -1233,8 +1310,13 @@ _gtk_file_chooser_ossys_present (GtkWindow *window)
         ossys_drop (other);
       ossys_release ();
     }
-  else if (!s->answering && !s->again)
-    s->again = gdk_threads_add_idle (ask_now, s);
+  else if (!s->answering && (!s->again || gtk_widget_get_sensitive (GTK_WIDGET (window))))
+    {
+      /* (Wanted now, whatever was being waited for.) */
+      if (s->again)
+        g_source_remove (s->again);
+      s->again = gdk_threads_add_idle (ask_now, s);
+    }
   return TRUE;
 }
 

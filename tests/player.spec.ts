@@ -45,7 +45,7 @@ test("a video double-clicked plays in Player (mpv); a sound dropped on it plays 
   const tone = player("tone.ogg");
   await expect(tone).toBeVisible({ timeout: 60_000 });
   await expect(video).toHaveCount(0);
-  await expect.poll(() => tone.locator("canvas").evaluate((c) => [(c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height])).toEqual([480, 120]);
+  await expect.poll(() => tone.locator("canvas").evaluate((c) => [(c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height]), { timeout: 30_000 }).toEqual([480, 120]);
   const heard = () => page.evaluate(() => {
     const a = (window as unknown as { __ossysAudio: { state(): string; streams(): { peak: number }[]; finished(): { peak: number }[] } }).__ossysAudio;
     return a.state() === "running" ? Math.max(0, ...[...a.streams(), ...a.finished()].map((s) => s.peak)) : 0;

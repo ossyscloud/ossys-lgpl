@@ -220,6 +220,14 @@ test("the browser shows the pictures it decoded, under the player's window; what
   const [a, b] = [(await shown.boundingBox())!, (await layer.boundingBox())!];
   expect([b.x - a.x, b.y - a.y, b.width - a.width, b.height - a.height].every((d) => Math.abs(d) < 1.5)).toBe(true);
   expect(apart([await screenshot()], [asked])).toBeLessThanOrEqual(TOLERANCE);
+  // A picture of the window, as Angus may be shown one (ADR 0190), has the video in it, though a worker drew that, and the clock over it.
+  const pictured = await win.locator(".content").evaluate(async (content, module) => {
+    const { take } = await import(module) as { take(c: Element): { canvas: OffscreenCanvas } }, c = new OffscreenCanvas(8, 8), x = c.getContext("2d")!;
+    x.imageSmoothingQuality = "high";
+    x.drawImage(take(content).canvas, 0, 0, 8, 8);
+    return [...x.getImageData(0, 1, 8, 7).data].filter((_, i) => i % 4 !== 3);
+  }, "/src/window-picture.ts");
+  expect(apart([pictured], [theirs])).toBeLessThanOrEqual(TOLERANCE);
   // Iconised and restored while it stands: the picture is there again. Made half as wide: it follows, in its own shape.
   await win.locator(".titlebar .iconise").click();
   await expect(win).toBeHidden();
